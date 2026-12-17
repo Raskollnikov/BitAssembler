@@ -52,7 +52,9 @@ export function ActionBar() {
       ? "Select at least one UTXO"
       : !allKeyed && !isSigned
         ? "Enter a WIF for every selected UTXO group to sign, or export PSBT"
-        : null);
+        : s.offlineMode && isSigned
+          ? "Offline mode, export the signed tx hex and broadcast on a networked device"
+          : null);
 
   return (
     <>

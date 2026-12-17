@@ -1,6 +1,7 @@
 export type Network = "mainnet" | "testnet" | "signet" | "testnet4";
 export type ScriptType = "p2pkh" | "p2sh-p2wpkh" | "p2wpkh" | "p2wsh" | "p2tr";
 export type Unit = "BTC" | "SATS";
+export type PrivacyLevel = "high" | "medium" | "low";
 
 export interface Utxo {
   txid: string;
@@ -10,6 +11,8 @@ export interface Utxo {
   scriptPubKeyHex: string;
   address?: string;
   selected: boolean;
+  label?: string;
+  privacy?: PrivacyLevel;
 }
 
 export interface Recipient {

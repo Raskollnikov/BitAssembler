@@ -21,12 +21,15 @@ import {
   toBitcoinNetwork,
   scriptTypeFromHex,
   isValidAddress,
+  toOutputScriptHex,
 } from "./lib/validation";
 import { buildTransaction } from "./lib/builder";
 import type { DraftResult } from "./lib/builder";
 import type { ChainAdapter } from "./lib/adapters/types";
 import { EsploraAdapter } from "./lib/adapters/esplora";
 import { RpcAdapter } from "./lib/adapters/rpc";
+import { OfflineAdapter } from "./lib/adapters/offline";
+import type { PrivacyLevel } from "./lib/types";
 import { matchKeyMaterialToScript, resolveKeyMaterial } from "./lib/keyring";
 import { selfCheckTx } from "./lib/selfcheck";
 import type { SelfCheckResult } from "./lib/selfcheck";
@@ -79,7 +82,10 @@ export function adapterBaseUrl(
 }
 
 const adapterCache = new Map<string, ChainAdapter>();
+const offlineAdapter = new OfflineAdapter();
+
 function getAdapter(s: AppState): ChainAdapter {
+  if (s.offlineMode) return offlineAdapter;
   const base = adapterBaseUrl(s);
   const key =
     s.adapterType === "rpc"
@@ -98,16 +104,65 @@ function getAdapter(s: AppState): ChainAdapter {
 
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
+function utxoKey(u: Pick<Utxo, "txid" | "vout">): string {
+  return `${u.txid}:${u.vout}`;
+}
+
+type UtxoTag = { label?: string; privacy?: PrivacyLevel };
+const TAGS_STORAGE_KEY = "bitassembler:tags:v1";
+const isBrowser =
+  typeof window !== "undefined" && typeof localStorage !== "undefined";
+
+function loadTags(): Record<string, UtxoTag> {
+  if (!isBrowser) return {};
+  try {
+    const raw = localStorage.getItem(TAGS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object") return parsed;
+  } catch {}
+  return {};
+}
+
+function saveTags(tags: Record<string, UtxoTag>) {
+  if (!isBrowser) return;
+  try {
+    if (Object.keys(tags).length === 0) {
+      localStorage.removeItem(TAGS_STORAGE_KEY);
+    } else {
+      localStorage.setItem(TAGS_STORAGE_KEY, JSON.stringify(tags));
+    }
+  } catch {}
+}
+
+function applyTags(utxos: Utxo[], tags: Record<string, UtxoTag>): Utxo[] {
+  let changed = false;
+  const result = utxos.map((u) => {
+    const t = tags[utxoKey(u)];
+    const newLabel = t?.label;
+    const newPrivacy = t?.privacy;
+    if (u.label === newLabel && u.privacy === newPrivacy) return u;
+    changed = true;
+    return { ...u, label: newLabel, privacy: newPrivacy };
+  });
+  return changed ? result : utxos;
+}
+
 function mergeUtxos(prev: Utxo[], incoming: Utxo[]): Utxo[] {
   const map = new Map<string, Utxo>();
-  for (const u of prev) map.set(`${u.txid}:${u.vout}`, u);
+  for (const u of prev) map.set(utxoKey(u), u);
   for (const u of incoming) {
-    const k = `${u.txid}:${u.vout}`;
+    const k = utxoKey(u);
     const existing = map.get(k);
     map.set(
       k,
       existing
-        ? { ...u, selected: existing.selected }
+        ? {
+            ...u,
+            selected: existing.selected,
+            label: u.label ?? existing.label,
+            privacy: u.privacy ?? existing.privacy,
+          }
         : { ...u, selected: true },
     );
   }
@@ -188,6 +243,21 @@ function matchKeyLinesToGroups(
 }
 
 export interface AppState {
+  offlineMode: boolean;
+  setOfflineMode: (v: boolean) => void;
+
+  importFromJson: (jsonText: string) => {
+    ok: boolean;
+    utxos: number;
+    prevTxs: number;
+    errors: string[];
+  };
+  exportUtxosJson: () => string;
+
+  utxoTags: Record<string, UtxoTag>;
+  setUtxoTag: (key: string, patch: Partial<UtxoTag>) => void;
+  clearUtxoTag: (key: string) => void;
+  clearAllUtxoTags: () => void;
   addWifsBatch: (raw: string) => void;
 
   network: Network;
@@ -248,7 +318,12 @@ export interface AppState {
   setCustomEsploraUrl: (v: string) => void;
   rpc: RpcConfig;
   setRpc: (patch: Partial<RpcConfig>) => void;
-  connectionStatus: "disconnected" | "connecting" | "connected" | "error";
+  connectionStatus:
+    | "disconnected"
+    | "connecting"
+    | "connected"
+    | "error"
+    | "offline";
   connectionError: string | null;
   tipHeight: number | null;
   networkVerified: boolean;
@@ -346,6 +421,9 @@ const convertRecipient = (r: Recipient, to: Unit): Recipient => {
 };
 
 export const useApp = create<AppState>((set, get) => ({
+  offlineMode: false,
+  utxoTags: loadTags(),
+
   network: "mainnet",
   setNetwork: (n) => {
     clearWifCache();
@@ -366,10 +444,262 @@ export const useApp = create<AppState>((set, get) => ({
       fetchTxid: "",
       fetchVout: "",
       networkVerified: false,
-      connectionStatus: "disconnected",
+      connectionStatus: get().offlineMode ? "offline" : "disconnected",
       connectionError: null,
     });
-    get().testConnection();
+    if (!get().offlineMode) get().testConnection();
+  },
+  setOfflineMode: (v) => {
+    const s = get();
+    if (s.offlineMode === v) return;
+    adapterCache.clear();
+    set({
+      offlineMode: v,
+      connectionStatus: v ? "offline" : "disconnected",
+      connectionError: null,
+      tipHeight: null,
+      feeEstimates: null,
+      networkVerified: false,
+      buildError: null,
+      broadcastResult: null,
+      draft: null,
+    });
+    if (!v) get().testConnection();
+  },
+
+  importFromJson: (jsonText) => {
+    const s = get();
+    const errors: string[] = [];
+
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(jsonText);
+    } catch (e) {
+      return {
+        ok: false,
+        utxos: 0,
+        prevTxs: 0,
+        errors: ["Invalid JSON: " + msg(e)],
+      };
+    }
+
+    let utxoItems: unknown[] = [];
+    const prevTxMap: Record<string, string> = {};
+
+    if (Array.isArray(parsed)) {
+      utxoItems = parsed;
+    } else if (parsed && typeof parsed === "object") {
+      const obj = parsed as any;
+      if (Array.isArray(obj.utxos)) utxoItems = obj.utxos;
+      if (obj.prevTxs && typeof obj.prevTxs === "object") {
+        for (const [k, v] of Object.entries(obj.prevTxs)) {
+          if (typeof v === "string") prevTxMap[k] = v;
+        }
+      }
+    } else {
+      return {
+        ok: false,
+        utxos: 0,
+        prevTxs: 0,
+        errors: ["Expected a JSON array of UTXOs or { utxos: [...] }"],
+      };
+    }
+
+    const incoming: Utxo[] = [];
+    for (let i = 0; i < utxoItems.length; i++) {
+      const it = utxoItems[i];
+      if (!it || typeof it !== "object") {
+        errors.push(`Item ${i + 1}: not an object`);
+        continue;
+      }
+      const o = it as any;
+      const txid = String(o.txid ?? "").toLowerCase();
+      if (!/^[0-9a-f]{64}$/.test(txid)) {
+        errors.push(`Item ${i + 1}: invalid txid`);
+        continue;
+      }
+      const vout = Number(o.vout ?? 0);
+      if (!Number.isInteger(vout) || vout < 0) {
+        errors.push(`Item ${i + 1}: invalid vout`);
+        continue;
+      }
+
+      let valueSats: number | null = null;
+      if (
+        typeof o.valueSats === "number" &&
+        Number.isInteger(o.valueSats) &&
+        o.valueSats > 0
+      ) {
+        valueSats = o.valueSats;
+      } else if (
+        typeof o.value === "number" &&
+        Number.isInteger(o.value) &&
+        o.value > 0
+      ) {
+        valueSats = o.value;
+      } else if (typeof o.amount === "number" || typeof o.amount === "string") {
+        const amt = Number(o.amount);
+        const unit = String(o.unit ?? "SATS").toUpperCase();
+        if (Number.isFinite(amt) && amt > 0) {
+          valueSats = unit === "BTC" ? Math.round(amt * 1e8) : Math.round(amt);
+        }
+      }
+      if (valueSats === null || valueSats <= 0) {
+        errors.push(`Item ${i + 1}: missing or invalid valueSats`);
+        continue;
+      }
+
+      let scriptPubKeyHex =
+        typeof o.scriptPubKeyHex === "string"
+          ? o.scriptPubKeyHex.toLowerCase()
+          : "";
+      const address =
+        typeof o.address === "string" ? o.address.trim() : undefined;
+
+      if (scriptPubKeyHex && !/^[0-9a-f]+$/.test(scriptPubKeyHex)) {
+        errors.push(`Item ${i + 1}: invalid scriptPubKeyHex`);
+        continue;
+      }
+      if (!scriptPubKeyHex && !address) {
+        errors.push(`Item ${i + 1}: needs scriptPubKeyHex or address`);
+        continue;
+      }
+      if (!scriptPubKeyHex && address) {
+        try {
+          scriptPubKeyHex = toOutputScriptHex(address, s.network);
+        } catch {
+          errors.push(
+            `Item ${i + 1}: address "${address.slice(0, 12)}…" is not valid for ${s.network}`,
+          );
+          continue;
+        }
+      }
+
+      const confirmations =
+        typeof o.confirmations === "number" &&
+        Number.isInteger(o.confirmations) &&
+        o.confirmations >= 0
+          ? o.confirmations
+          : 0;
+
+      incoming.push({
+        txid,
+        vout,
+        valueSats,
+        confirmations,
+        scriptPubKeyHex,
+        address,
+        selected: true,
+        label: typeof o.label === "string" ? o.label : undefined,
+        privacy:
+          o.privacy === "high" || o.privacy === "medium" || o.privacy === "low"
+            ? o.privacy
+            : undefined,
+      });
+    }
+
+    const nextPrevCache = new Map(s.prevTxHexCache);
+    let prevAdded = 0;
+    for (const [txid, hex] of Object.entries(prevTxMap)) {
+      const t = txid.toLowerCase();
+      if (!/^[0-9a-f]{64}$/.test(t)) {
+        errors.push(`prevTx: invalid txid ${txid.slice(0, 12)}…`);
+        continue;
+      }
+      if (!/^[0-9a-fA-F]+$/.test(hex) || hex.length % 2 !== 0) {
+        errors.push(`prevTx: invalid hex for ${t.slice(0, 12)}…`);
+        continue;
+      }
+      nextPrevCache.set(t, hex.toLowerCase());
+      prevAdded++;
+    }
+
+    const nextTags = { ...s.utxoTags };
+    for (const u of incoming) {
+      if (u.label !== undefined || u.privacy !== undefined) {
+        const k = utxoKey(u);
+        nextTags[k] = {
+          ...(nextTags[k] ?? {}),
+          ...(u.label !== undefined ? { label: u.label } : {}),
+          ...(u.privacy !== undefined ? { privacy: u.privacy } : {}),
+        };
+      }
+    }
+    saveTags(nextTags);
+
+    const merged = mergeUtxos(s.utxos, incoming);
+    const finalUtxos = applyTags(merged, nextTags);
+
+    set({
+      utxos: finalUtxos,
+      utxoTags: nextTags,
+      prevTxHexCache: nextPrevCache,
+      draft: null,
+    });
+
+    return {
+      ok: errors.length === 0,
+      utxos: incoming.length,
+      prevTxs: prevAdded,
+      errors,
+    };
+  },
+  exportUtxosJson: () => {
+    const s = get();
+    const utxos = s.utxos
+      .filter((u) => u.selected)
+      .map((u) => ({
+        txid: u.txid,
+        vout: u.vout,
+        valueSats: u.valueSats,
+        scriptPubKeyHex: u.scriptPubKeyHex,
+        ...(u.address ? { address: u.address } : {}),
+        confirmations: u.confirmations,
+        ...(u.label ? { label: u.label } : {}),
+        ...(u.privacy ? { privacy: u.privacy } : {}),
+      }));
+    return JSON.stringify({ utxos }, null, 2);
+  },
+
+  setUtxoTag: (key, patch) => {
+    const s = get();
+    const next = { ...s.utxoTags };
+    const cur = next[key] ?? {};
+    const updated = { ...cur, ...patch };
+    if (updated.label === undefined && updated.privacy === undefined) {
+      delete next[key];
+    } else {
+      next[key] = updated;
+    }
+    saveTags(next);
+    set({
+      utxoTags: next,
+      utxos: applyTags(s.utxos, next),
+      draft: null,
+    });
+  },
+  clearUtxoTag: (key) => {
+    const s = get();
+    const next = { ...s.utxoTags };
+    delete next[key];
+    saveTags(next);
+    set({
+      utxoTags: next,
+      utxos: applyTags(s.utxos, next),
+      draft: null,
+    });
+  },
+  clearAllUtxoTags: () => {
+    saveTags({});
+    const s = get();
+    set({
+      utxoTags: {},
+      utxos: applyTags(
+        s.utxos.map((u) => ({ ...u, label: undefined, privacy: undefined })),
+        {},
+      ),
+      draft: null,
+    });
   },
 
   keysByScript: new Map(),
@@ -468,6 +798,13 @@ export const useApp = create<AppState>((set, get) => ({
   fetchingUtxos: false,
   fetchUtxos: async () => {
     const s = get();
+    if (s.offlineMode) {
+      set({
+        connectionError:
+          "Offline mode is on - disable it to fetch from a network source, or import UTXOs from JSON.",
+      });
+      return;
+    }
     set({ fetchingUtxos: true, connectionError: null });
     try {
       let incoming: Utxo[] = [];
@@ -542,12 +879,13 @@ export const useApp = create<AppState>((set, get) => ({
       } catch {}
 
       const merged = mergeUtxos(get().utxos, incoming);
+      const finalUtxos = applyTags(merged, get().utxoTags);
 
       let nextKeys = s.keysByScript;
       if (pendingKeyLines.length > 0) {
         const { next, unmatched } = matchKeyLinesToGroups(
           pendingKeyLines,
-          merged,
+          finalUtxos,
           s.network,
           s.keysByScript,
         );
@@ -556,7 +894,7 @@ export const useApp = create<AppState>((set, get) => ({
       }
 
       set({
-        utxos: merged,
+        utxos: finalUtxos,
         keysByScript: nextKeys,
         connectionStatus: "connected",
         connectionError: partialError,
@@ -693,6 +1031,7 @@ export const useApp = create<AppState>((set, get) => ({
 
   adapterType: "esplora",
   setAdapterType: (t) => {
+    if (get().offlineMode) return;
     adapterCache.clear();
     set({
       adapterType: t,
@@ -705,6 +1044,7 @@ export const useApp = create<AppState>((set, get) => ({
   },
   customEsploraUrl: "",
   setCustomEsploraUrl: (v) => {
+    if (get().offlineMode) return;
     adapterCache.clear();
     set({
       customEsploraUrl: v,
@@ -723,6 +1063,7 @@ export const useApp = create<AppState>((set, get) => ({
     cookie: "",
   },
   setRpc: (patch) => {
+    if (get().offlineMode) return;
     adapterCache.clear();
     set({
       rpc: { ...get().rpc, ...patch },
@@ -738,6 +1079,16 @@ export const useApp = create<AppState>((set, get) => ({
   tipHeight: null,
   networkVerified: false,
   testConnection: async () => {
+    const s0 = get();
+    if (s0.offlineMode) {
+      set({
+        connectionStatus: "offline",
+        connectionError: null,
+        tipHeight: null,
+        networkVerified: false,
+      });
+      return;
+    }
     set({
       connectionStatus: "connecting",
       connectionError: null,
@@ -753,7 +1104,7 @@ export const useApp = create<AppState>((set, get) => ({
 
       if (s.adapterType === "rpc") {
         const rpc = adapter as RpcAdapter;
-        const chain = await rpc.getChain(); 
+        const chain = await rpc.getChain();
         if (!chain) throw new Error("RPC returned no chain info");
         const expected =
           s.network === "mainnet"
@@ -766,7 +1117,7 @@ export const useApp = create<AppState>((set, get) => ({
         } else {
           verified = true;
         }
-        tip = await rpc.getTipHeight(); 
+        tip = await rpc.getTipHeight();
       } else {
         const esplora = adapter as EsploraAdapter;
         tip = await esplora.getTipHeight();
@@ -841,15 +1192,17 @@ export const useApp = create<AppState>((set, get) => ({
         }
       }
 
-      await mapLimit(selected, 4, async (u) => {
-        const st = await adapter.getOutspend(u.txid, u.vout);
-        if (st.spent) {
-          throw new Error(
-            `UTXO ${u.txid.slice(0, 8)}…:${u.vout} is already spent`,
-          );
-        }
-        return true;
-      });
+      if (!s.offlineMode) {
+        await mapLimit(selected, 4, async (u) => {
+          const st = await adapter.getOutspend(u.txid, u.vout);
+          if (st.spent) {
+            throw new Error(
+              `UTXO ${u.txid.slice(0, 8)}…:${u.vout} is already spent`,
+            );
+          }
+          return true;
+        });
+      }
 
       const input = planInputFromState(s);
       const res = await buildTransaction({
@@ -875,6 +1228,15 @@ export const useApp = create<AppState>((set, get) => ({
     const raw = s.draft?.rawHex;
     if (!raw) return;
     if (s.broadcastResult?.txid) return;
+    if (s.offlineMode) {
+      set({
+        broadcastResult: {
+          error:
+            "Offline mode is on, export the signed tx hex and broadcast on a networked device",
+        },
+      });
+      return;
+    }
     if (s.connectionStatus !== "connected") {
       set({
         broadcastResult: {

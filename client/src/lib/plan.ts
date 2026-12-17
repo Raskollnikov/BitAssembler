@@ -136,6 +136,23 @@ export function computePlan(input: PlanInput): Plan {
     }
   }
 
+  const privacyLevels = new Set<string>();
+  const labels = new Set<string>();
+  for (const u of selected) {
+    if (u.privacy) privacyLevels.add(u.privacy);
+    if (u.label) labels.add(u.label);
+  }
+  if (privacyLevels.size > 1) {
+    warnings.push(
+      `Mixing UTXO privacy levels (${[...privacyLevels].join(", ")}) - this links their histories on-chain`,
+    );
+  }
+  if (labels.size > 1) {
+    warnings.push(
+      `Mixing UTXO labels (${[...labels].join(", ")}) - this links those sources on-chain`,
+    );
+  }
+
   let changeAddr = input.changeAddress?.trim() || null;
   let changeType: ScriptType = "p2wpkh";
   if (changeAddr) {

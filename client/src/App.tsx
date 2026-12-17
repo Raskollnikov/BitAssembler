@@ -84,18 +84,28 @@ export default function App() {
           </select>
           <button
             onClick={() => s.setNodeModalOpen(true)}
+            title={
+              s.offlineMode
+                ? "Offline mode, no network calls"
+                : s.connectionStatus === "connected"
+                  ? `Connected${s.tipHeight ? ` · block ${s.tipHeight.toLocaleString()}` : ""}`
+                  : s.connectionStatus === "error"
+                    ? (s.connectionError ?? "Connection error")
+                    : "Not connected"
+            }
             className={`px-2.5 py-1 rounded-md text-[11px] flex items-center gap-1.5 border ${
-              s.connectionStatus === "connected"
-                ? "bg-emerald-950/50 border-emerald-800/60 text-emerald-400"
-                : s.connectionStatus === "error"
-                  ? "bg-amber-950/40 border-amber-800/50 text-amber-300"
-                  : "bg-slate-900 border-slate-700 text-slate-400"
+              s.offlineMode
+                ? "bg-slate-900 border-slate-700 text-slate-400"
+                : s.connectionStatus === "connected"
+                  ? "bg-emerald-950/50 border-emerald-800/60 text-emerald-400"
+                  : s.connectionStatus === "error"
+                    ? "bg-amber-950/40 border-amber-800/50 text-amber-300"
+                    : "bg-slate-900 border-slate-700 text-slate-400"
             }`}
           >
             <Radio size={11} />
             <span className="font-mono">
-              {backendLabel}
-              {tipText}
+              {s.offlineMode ? "Offline" : `${backendLabel}${tipText}`}
             </span>
           </button>
         </div>

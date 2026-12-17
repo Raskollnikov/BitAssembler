@@ -1,11 +1,194 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { useApp } from "../store";
 import { groupUtxosByScript } from "../lib/keyring";
+import type { PrivacyLevel, Utxo } from "../lib/types";
 
 const satsToBtc = (s: number) => (s / 1e8).toFixed(8);
 const short = (s: string, n = 8) =>
   s.length > n * 2 ? `${s.slice(0, n)}…${s.slice(-4)}` : s;
+
+const privacyDot = (p: PrivacyLevel) =>
+  p === "high"
+    ? "text-emerald-400"
+    : p === "medium"
+      ? "text-amber-300"
+      : "text-red-400";
+
+function TagEditor({ utxo, onDone }: { utxo: Utxo; onDone: () => void }) {
+  const setUtxoTag = useApp((s) => s.setUtxoTag);
+  const clearUtxoTag = useApp((s) => s.clearUtxoTag);
+  const key = `${utxo.txid}:${utxo.vout}`;
+  const [label, setLabel] = useState(utxo.label ?? "");
+  const [privacy, setPrivacy] = useState<string>(utxo.privacy ?? "");
+
+  const save = () => {
+    const patch: { label?: string; privacy?: PrivacyLevel } = {};
+    if (label.trim()) patch.label = label.trim();
+    if (privacy) patch.privacy = privacy as PrivacyLevel;
+    if (!patch.label && !patch.privacy) clearUtxoTag(key);
+    else setUtxoTag(key, patch);
+    onDone();
+  };
+
+  return (
+    <div className="bg-slate-950 border border-slate-700 rounded-md p-2 mt-1 space-y-1.5">
+      <input
+        value={label}
+        onChange={(e) => setLabel(e.target.value)}
+        placeholder="label (e.g. mining, exchange, coinjoin)"
+        spellCheck={false}
+        className="w-full bg-slate-950 border border-slate-700 rounded px-2 py-1 text-[10px] font-mono"
+      />
+      <div className="flex gap-2 items-center">
+        <select
+          value={privacy}
+          onChange={(e) => setPrivacy(e.target.value)}
+          className="bg-slate-950 border border-slate-700 rounded px-2 py-1 text-[10px]"
+        >
+          <option value="">no privacy tag</option>
+          <option value="high">high</option>
+          <option value="medium">medium</option>
+          <option value="low">low</option>
+        </select>
+        <div className="flex-1" />
+        <button
+          onClick={save}
+          className="text-[10px] border border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-100 px-2 py-1 rounded"
+        >
+          Save
+        </button>
+        <button
+          onClick={() => {
+            clearUtxoTag(key);
+            onDone();
+          }}
+          className="text-[10px] text-slate-400 hover:text-slate-200"
+        >
+          Clear
+        </button>
+        <button
+          onClick={onDone}
+          className="text-[10px] text-slate-400 hover:text-slate-200"
+        >
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function OfflineImportPanel() {
+  const importFromJson = useApp((s) => s.importFromJson);
+  const [text, setText] = useState("");
+  const [result, setResult] = useState<{
+    ok: boolean;
+    utxos: number;
+    prevTxs: number;
+    errors: string[];
+  } | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const handleImport = (sourceText = text) => {
+    if (!sourceText.trim()) return;
+    const res = importFromJson(sourceText);
+    setResult(res);
+    if (res.ok && (res.utxos > 0 || res.prevTxs > 0)) setText("");
+  };
+
+  const handleFile = async (file: File) => {
+    const content = await file.text();
+    setText(content);
+    handleImport(content);
+  };
+
+  const example = `{
+  "utxos": [
+    {
+      "txid": "${"ab".repeat(32)}",
+      "vout": 0,
+      "valueSats": 100000,
+      "scriptPubKeyHex": "0014…40 hex…",
+      "address": "bc1q…",
+      "confirmations": 10,
+      "label": "mining",
+      "privacy": "high"
+    }
+  ],
+  "prevTxs": {
+    "${"cd".repeat(32)}": "0200000001…"
+  }
+}`;
+
+  return (
+    <div className="space-y-2">
+      <div className="text-[10px] text-slate-400">
+        Offline mode - no network calls. Import UTXOs from JSON (paste or file).
+        <br />
+        Prev tx hex is only needed for legacy P2PKH inputs.
+      </div>
+      <textarea
+        id="offline-import"
+        name="offline-import"
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        rows={6}
+        placeholder={example}
+        spellCheck={false}
+        autoCapitalize="off"
+        autoCorrect="off"
+        className="w-full bg-slate-950 border border-slate-700 rounded-md px-2 py-1.5 text-[10px] font-mono"
+      />
+      <div className="flex gap-2 flex-wrap">
+        <button
+          onClick={() => handleImport()}
+          disabled={!text.trim()}
+          className="border border-slate-700 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 text-xs px-3 py-1.5 rounded-md"
+        >
+          Import JSON
+        </button>
+        <button
+          onClick={() => fileRef.current?.click()}
+          className="border border-slate-700 bg-slate-950 hover:bg-slate-800 text-slate-300 text-xs px-3 py-1.5 rounded-md"
+        >
+          Load file
+        </button>
+        <button
+          onClick={() => navigator.clipboard?.writeText(example)}
+          className="border border-slate-700 bg-slate-950 hover:bg-slate-800 text-slate-300 text-xs px-3 py-1.5 rounded-md"
+        >
+          Copy example
+        </button>
+        <input
+          ref={fileRef}
+          type="file"
+          accept=".json,application/json"
+          className="hidden"
+          onChange={(e) => e.target.files?.[0] && handleFile(e.target.files[0])}
+        />
+      </div>
+      {result && (
+        <div
+          className={`text-[10px] space-y-0.5 ${
+            result.ok ? "text-emerald-400" : "text-amber-300"
+          }`}
+        >
+          {result.utxos > 0 && <div>Imported {result.utxos} UTXO(s).</div>}
+          {result.prevTxs > 0 && (
+            <div>Imported {result.prevTxs} prev tx hex(es).</div>
+          )}
+          {result.errors.map((e, i) => (
+            <div key={i}>{e}</div>
+          ))}
+        </div>
+      )}
+      <div className="text-[10px] text-amber-300">
+        Offline mode cannot verify spentness. Double-check UTXOs are unspent
+        before signing.
+      </div>
+    </div>
+  );
+}
 
 function GroupKeyInput({ scriptHex }: { scriptHex: string }) {
   const setGroupKey = useApp((s) => s.setGroupKey);
@@ -14,7 +197,7 @@ function GroupKeyInput({ scriptHex }: { scriptHex: string }) {
   const submit = (text = val) => {
     if (!text.trim()) return;
     setGroupKey(scriptHex, text);
-    setVal(""); 
+    setVal("");
   };
 
   return (
@@ -26,8 +209,7 @@ function GroupKeyInput({ scriptHex }: { scriptHex: string }) {
         onChange={(e) => setVal(e.target.value)}
         onPaste={(e) => {
           e.preventDefault();
-          const text = e.clipboardData.getData("text");
-          submit(text);
+          submit(e.clipboardData.getData("text"));
         }}
         onBlur={() => submit()}
         onKeyDown={(e) => {
@@ -92,6 +274,39 @@ function BatchWifBox() {
   );
 }
 
+function PrivacyFilter({
+  value,
+  onChange,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+}) {
+  const options: Array<{ k: string; label: string }> = [
+    { k: "all", label: "All" },
+    { k: "high", label: "High" },
+    { k: "medium", label: "Medium" },
+    { k: "low", label: "Low" },
+    { k: "unlabeled", label: "Unlabeled" },
+  ];
+  return (
+    <div className="flex gap-1 text-[10px] mb-2 flex-wrap">
+      {options.map((o) => (
+        <button
+          key={o.k}
+          onClick={() => onChange(o.k)}
+          className={`px-2 py-0.5 rounded border ${
+            value === o.k
+              ? "bg-slate-700 text-white border-slate-600"
+              : "bg-slate-950 text-slate-400 border-slate-800 hover:border-slate-700"
+          }`}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function UtxoGroupCard({
   group,
 }: {
@@ -105,6 +320,7 @@ function UtxoGroupCard({
 
   const [keyOpen, setKeyOpen] = useState(false);
   const [showAll, setShowAll] = useState(false);
+  const [editingKey, setEditingKey] = useState<string | null>(null);
 
   const visible = showAll
     ? group.utxos
@@ -186,35 +402,72 @@ function UtxoGroupCard({
       )}
 
       <div className="divide-y divide-slate-800/70">
-        {visible.map((u) => (
-          <label
-            key={`${u.txid}:${u.vout}`}
-            className="flex items-center justify-between gap-2 px-2 py-1.5 text-[11px] hover:bg-slate-900/40 cursor-pointer"
-          >
-            <div className="flex items-center gap-2 min-w-0">
-              <input
-                type="checkbox"
-                id={`utxo-${u.txid.slice(0, 8)}-${u.vout}`}
-                name={`utxo-${u.txid.slice(0, 8)}-${u.vout}`}
-                checked={u.selected}
-                onChange={() => toggleUtxo(u.txid, u.vout)}
-              />
-              <span className="font-mono text-slate-300 truncate">
-                {short(u.txid, 6)}:{u.vout}
-              </span>
+        {visible.map((u) => {
+          const key = `${u.txid}:${u.vout}`;
+          const isEditing = editingKey === key;
+          const tagged = !!(u.label || u.privacy);
+          return (
+            <div key={key}>
+              <label className="flex items-center justify-between gap-2 px-2 py-1.5 text-[11px] hover:bg-slate-900/40 cursor-pointer">
+                <div className="flex items-center gap-2 min-w-0">
+                  <input
+                    type="checkbox"
+                    id={`utxo-${u.txid.slice(0, 8)}-${u.vout}`}
+                    name={`utxo-${u.txid.slice(0, 8)}-${u.vout}`}
+                    checked={u.selected}
+                    onChange={() => toggleUtxo(u.txid, u.vout)}
+                  />
+                  <span className="font-mono text-slate-300 truncate">
+                    {short(u.txid, 6)}:{u.vout}
+                  </span>
+                  {tagged && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        setEditingKey(isEditing ? null : key);
+                      }}
+                      className="text-[9px] px-1 rounded border border-slate-700 text-slate-400 hover:text-slate-200 flex items-center gap-1"
+                    >
+                      {u.privacy && (
+                        <span className={privacyDot(u.privacy)}>●</span>
+                      )}
+                      {u.label && (
+                        <span className="max-w-[70px] truncate">{u.label}</span>
+                      )}
+                    </button>
+                  )}
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      setEditingKey(isEditing ? null : key);
+                    }}
+                    className="text-[9px] text-slate-500 hover:text-slate-300"
+                    title="Tag this UTXO"
+                  >
+                    {tagged ? "✎" : "+tag"}
+                  </button>
+                  <span className="font-mono text-slate-300">
+                    {satsToBtc(u.valueSats)}
+                  </span>
+                  <span
+                    className={`text-[10px] ${u.confirmations === 0 ? "text-amber-300" : "text-slate-500"}`}
+                  >
+                    {u.confirmations === 0 ? "0-conf" : `${u.confirmations}c`}
+                  </span>
+                </div>
+              </label>
+              {isEditing && (
+                <div className="px-2 pb-2">
+                  <TagEditor utxo={u} onDone={() => setEditingKey(null)} />
+                </div>
+              )}
             </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <span className="font-mono text-slate-300">
-                {satsToBtc(u.valueSats)}
-              </span>
-              <span
-                className={`text-[10px] ${u.confirmations === 0 ? "text-amber-300" : "text-slate-500"}`}
-              >
-                {u.confirmations === 0 ? "0-conf" : `${u.confirmations}c`}
-              </span>
-            </div>
-          </label>
-        ))}
+          );
+        })}
         {group.utxos.length > 20 && (
           <button
             onClick={() => setShowAll((v) => !v)}
@@ -238,6 +491,7 @@ export function SourcesPane() {
   const fetchVout = useApp((s) => s.fetchVout);
   const fetchingUtxos = useApp((s) => s.fetchingUtxos);
   const connectionError = useApp((s) => s.connectionError);
+  const offlineMode = useApp((s) => s.offlineMode);
 
   const setFetchMode = useApp((s) => s.setFetchMode);
   const setFetchAddress = useApp((s) => s.setFetchAddress);
@@ -247,8 +501,26 @@ export function SourcesPane() {
   const clearUtxos = useApp((s) => s.clearUtxos);
   const autoSelect = useApp((s) => s.autoSelect);
   const selectAll = useApp((s) => s.selectAll);
+  const exportUtxosJson = useApp((s) => s.exportUtxosJson);
+  const clearAllUtxoTags = useApp((s) => s.clearAllUtxoTags);
+
+  const [privacyFilter, setPrivacyFilter] = useState("all");
 
   const groups = useMemo(() => groupUtxosByScript(utxos), [utxos]);
+  const filteredGroups = useMemo(() => {
+    if (privacyFilter === "all") return groups;
+    return groups
+      .map((g) => ({
+        ...g,
+        utxos: g.utxos.filter((u) =>
+          privacyFilter === "unlabeled"
+            ? !u.privacy
+            : u.privacy === privacyFilter,
+        ),
+      }))
+      .filter((g) => g.utxos.length > 0);
+  }, [groups, privacyFilter]);
+
   const totalSelected = utxos
     .filter((u) => u.selected)
     .reduce((a, u) => a + u.valueSats, 0);
@@ -264,23 +536,27 @@ export function SourcesPane() {
       <div className="bg-[#121620] border border-slate-800 rounded-lg p-3">
         <div className="flex items-center justify-between mb-2">
           <div className="font-semibold text-xs">Sources</div>
-          <div className="flex rounded border border-slate-700 overflow-hidden text-[10px]">
-            <button
-              onClick={() => setFetchMode("address")}
-              className={`px-2 py-0.5 ${fetchMode === "address" ? "bg-slate-700 text-white" : "bg-slate-950 text-slate-400"}`}
-            >
-              Address
-            </button>
-            <button
-              onClick={() => setFetchMode("txid")}
-              className={`px-2 py-0.5 ${fetchMode === "txid" ? "bg-slate-700 text-white" : "bg-slate-950 text-slate-400"}`}
-            >
-              TXID
-            </button>
-          </div>
+          {!offlineMode && (
+            <div className="flex rounded border border-slate-700 overflow-hidden text-[10px]">
+              <button
+                onClick={() => setFetchMode("address")}
+                className={`px-2 py-0.5 ${fetchMode === "address" ? "bg-slate-700 text-white" : "bg-slate-950 text-slate-400"}`}
+              >
+                Address
+              </button>
+              <button
+                onClick={() => setFetchMode("txid")}
+                className={`px-2 py-0.5 ${fetchMode === "txid" ? "bg-slate-700 text-white" : "bg-slate-950 text-slate-400"}`}
+              >
+                TXID
+              </button>
+            </div>
+          )}
         </div>
 
-        {fetchMode === "address" ? (
+        {offlineMode ? (
+          <OfflineImportPanel />
+        ) : fetchMode === "address" ? (
           <div className="space-y-1.5">
             <textarea
               id="fetch-address"
@@ -289,10 +565,10 @@ export function SourcesPane() {
               onChange={(e) => setFetchAddress(e.target.value)}
               rows={2}
               spellCheck={false}
-              autoCorrect="off"
               autoCapitalize="off"
+              autoCorrect="off"
               placeholder={
-                "bc1q... / 1... / 3...\n( one per line or comma separated )"
+                "bc1q... / 1... / 3...\n(one per line or comma separated)"
               }
               className="w-full bg-slate-950 border border-slate-700 rounded-md px-2 py-1.5 text-xs font-mono"
             />
@@ -322,6 +598,9 @@ export function SourcesPane() {
               value={fetchTxid}
               onChange={(e) => setFetchTxid(e.target.value)}
               placeholder="txid (64 hex)"
+              spellCheck={false}
+              autoCapitalize="off"
+              autoCorrect="off"
               className="w-full bg-slate-950 border border-slate-700 rounded-md px-2 py-1.5 text-xs font-mono"
             />
             <div className="flex gap-2">
@@ -331,6 +610,9 @@ export function SourcesPane() {
                 value={fetchVout}
                 onChange={(e) => setFetchVout(e.target.value)}
                 placeholder="vout (blank = all)"
+                spellCheck={false}
+                autoCapitalize="off"
+                autoCorrect="off"
                 className="flex-1 bg-slate-950 border border-slate-700 rounded-md px-2 py-1.5 text-xs font-mono"
               />
               <button
@@ -366,26 +648,45 @@ export function SourcesPane() {
             )}
           </div>
           {utxos.length > 0 && (
-            <button
-              onClick={() => clearUtxos()}
-              className="text-[10px] text-slate-400 hover:text-slate-200"
-            >
-              Clear list
-            </button>
+            <div className="flex gap-2">
+              <button
+                onClick={() =>
+                  navigator.clipboard?.writeText(exportUtxosJson())
+                }
+                className="text-[10px] text-slate-400 hover:text-slate-200"
+                title="Copy selected UTXOs as JSON"
+              >
+                Copy JSON
+              </button>
+              <button
+                onClick={() => clearUtxos()}
+                className="text-[10px] text-slate-400 hover:text-slate-200"
+              >
+                Clear list
+              </button>
+            </div>
           )}
         </div>
 
         {utxos.length === 0 ? (
           <div className="text-xs text-slate-500 text-center py-6">
-            No UTXOs loaded.
+            {offlineMode
+              ? "Offline mode - import UTXOs from JSON above."
+              : "No UTXOs loaded."}
           </div>
         ) : (
           <>
+            <PrivacyFilter value={privacyFilter} onChange={setPrivacyFilter} />
             <BatchWifBox />
             <div className="flex-1 overflow-auto space-y-3 pr-1">
-              {groups.map((g) => (
+              {filteredGroups.map((g) => (
                 <UtxoGroupCard key={g.scriptPubKeyHex} group={g} />
               ))}
+              {filteredGroups.length === 0 && (
+                <div className="text-[10px] text-slate-500 text-center py-3">
+                  No UTXOs match filter "{privacyFilter}".
+                </div>
+              )}
             </div>
           </>
         )}
@@ -406,6 +707,23 @@ export function SourcesPane() {
             >
               Select All
             </button>
+            {Object.keys(useApp.getState().utxoTags).length > 0 && (
+              <button
+                onClick={() => {
+                  if (
+                    confirm(
+                      "Clear all saved UTXO labels and privacy tags? This cannot be undone.",
+                    )
+                  ) {
+                    clearAllUtxoTags();
+                  }
+                }}
+                className="text-slate-500 hover:text-slate-300"
+                title="Clear all saved labels/tags"
+              >
+                Clear tags
+              </button>
+            )}
           </div>
           <div className="text-slate-400">
             Total:{" "}

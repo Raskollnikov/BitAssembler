@@ -348,6 +348,14 @@ export function ComposePane() {
           )}
         </div>
 
+        {s.feeEstimates == null && (
+          <div className="mt-1 text-[10px] text-amber-300">
+            {s.offlineMode
+              ? "Offline - fee tiers are defaults ( 1 / 2 / 5 sat/vB ). Set a custom rate you trust."
+              : "Fee tiers are fallback defaults - not fetched from a backend."}
+          </div>
+        )}
+
         <div className="mt-1.5 flex items-center gap-2 text-[10px] text-slate-400">
           Custom:
           <input
