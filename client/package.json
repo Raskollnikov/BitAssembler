@@ -10,11 +10,18 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@bitcoinerlab/secp256k1": "^2.0.0",
     "@noble/hashes": "^2.2.0",
     "@noble/secp256k1": "^3.1.0",
     "@tailwindcss/vite": "^4.3.0",
-    "react": "^19.2.6",
-    "react-dom": "^19.2.6"
+    "bitcoinjs-lib": "^6.1.10",
+    "buffer": "^6.0.3",
+    "ecpair": "^2.1.0",
+    "lucide-react": "^1.92.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "tiny-secp256k1": "^2.2.5",
+    "zustand": "^4.5.7"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
@@ -31,6 +38,8 @@
     "tailwindcss": "^4.3.0",
     "typescript": "~6.0.2",
     "typescript-eslint": "^8.59.2",
-    "vite": "^8.0.12"
+    "vite": "^8.0.12",
+    "vite-plugin-node-polyfills": "^0.28.0",
+    "vite-plugin-wasm": "^3.6.0"
   }
 }

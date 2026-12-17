@@ -1,1 +1,96 @@
 @import "tailwindcss";
+
+:root {
+  color-scheme: dark;
+  --bg: #0b0d12;
+  --panel: #121620;
+  --line: #1e293b;
+  --muted: #64748b;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  background: var(--bg);
+  color: #e2e8f0;
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #334155 #0b0d12;
+}
+
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+*::-webkit-scrollbar-track {
+  background: #0b0d12;
+}
+*::-webkit-scrollbar-thumb {
+  background: #334155;
+  border-radius: 4px;
+}
+
+input[type="checkbox"] {
+  appearance: none;
+  width: 15px;
+  height: 15px;
+  border: 1px solid #475569;
+  border-radius: 3px;
+  background: #0b0d12;
+  display: inline-grid;
+  place-content: center;
+  cursor: pointer;
+}
+input[type="checkbox"]::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  transform: scale(0);
+  background: #e2e8f0;
+  clip-path: polygon(14% 44%, 0 65%, 50% 100%, 100% 16%, 80% 0%, 43% 62%);
+}
+input[type="checkbox"]:checked {
+  border-color: #94a3b8;
+}
+input[type="checkbox"]:checked::before {
+  transform: scale(1);
+}
+
+:focus-visible {
+  outline: 2px solid #f97316;
+  outline-offset: 1px;
+}
+
+.switch {
+  width: 32px;
+  height: 18px;
+  border-radius: 999px;
+  background: #1e293b;
+  border: 1px solid #334155;
+  position: relative;
+  transition: background 0.15s;
+}
+.switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #94a3b8;
+  transition:
+    transform 0.15s,
+    background 0.15s;
+}
+.switch[data-on="true"] {
+  background: #334155;
+  border-color: #64748b;
+}
+.switch[data-on="true"]::after {
+  transform: translateX(14px);
+  background: #f8fafc;
+}

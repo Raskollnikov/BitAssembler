@@ -1,0 +1,1038 @@
+import { useMemo } from "react";
+import { create } from "zustand";
+import * as bitcoin from "bitcoinjs-lib";
+import type {
+  Network,
+  Utxo,
+  Recipient,
+  FeeEstimates,
+  ScriptType,
+} from "./lib/types";
+import { computePlan, clearPlanCache, satsFromRecipient } from "./lib/plan";
+import {
+  INPUT_VBYTES,
+  OUTPUT_VBYTES,
+  TX_OVERHEAD_VBYTES,
+  opReturnOutputVbytes,
+} from "./lib/fees";
+import type { PlanInput, Plan } from "./lib/plan";
+import {
+  clearWifCache,
+  toBitcoinNetwork,
+  scriptTypeFromHex,
+  isValidAddress,
+} from "./lib/validation";
+import { buildTransaction } from "./lib/builder";
+import type { DraftResult } from "./lib/builder";
+import type { ChainAdapter } from "./lib/adapters/types";
+import { EsploraAdapter } from "./lib/adapters/esplora";
+import { RpcAdapter } from "./lib/adapters/rpc";
+import { matchKeyMaterialToScript, resolveKeyMaterial } from "./lib/keyring";
+import { selfCheckTx } from "./lib/selfcheck";
+import type { SelfCheckResult } from "./lib/selfcheck";
+
+type FetchMode = "address" | "txid";
+type PreviewTab = "Flow" | "Overview" | "Raw Hex";
+type Unit = "BTC" | "SATS";
+
+interface RpcConfig {
+  url: string;
+  authMode: "cookie" | "userpass";
+  user: string;
+  pass: string;
+  cookie: string;
+}
+interface DraftState extends DraftResult {
+  dryRun?: { allowed: boolean; reason?: string } | null;
+}
+export interface GroupKey {
+  raw: string;
+  kind: "wif" | "pubkey";
+  wif?: string;
+  pubkeyHex?: string;
+  matched: boolean;
+  matchedType?: ScriptType;
+  uncompressed?: boolean;
+  error?: string;
+  derivedAddress?: string;
+}
+
+const ESPLORA_DEFAULTS: Record<Network, string> = {
+  mainnet: "/api",
+  testnet: "https://mempool.space/testnet/api",
+  signet: "https://mempool.space/signet/api",
+  testnet4: "https://mempool.space/testnet4/api",
+};
+
+const GENESIS_BY_NETWORK: Record<Network, string> = {
+  mainnet: "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f",
+  testnet: "000000000933ea01ad0ee984209779baaec3ced90fa3f408719526f8d77f4943",
+  signet: "00000008819873e925422c1ff0f99f7cc9bbb232af63a077a480a3633bee1ef6",
+  testnet4: "00000000da84f2bafbbc53dee25a72ae507ff4914b867c565be350b0da8bf043",
+};
+
+export function adapterBaseUrl(
+  s: Pick<AppState, "adapterType" | "customEsploraUrl" | "rpc" | "network">,
+): string {
+  if (s.adapterType === "rpc") return s.rpc.url;
+  return s.customEsploraUrl.trim() || ESPLORA_DEFAULTS[s.network];
+}
+
+const adapterCache = new Map<string, ChainAdapter>();
+function getAdapter(s: AppState): ChainAdapter {
+  const base = adapterBaseUrl(s);
+  const key =
+    s.adapterType === "rpc"
+      ? `rpc|${base}|${s.rpc.authMode}|${s.rpc.user}|${s.rpc.cookie}|${s.network}`
+      : `esplora|${base}|${s.network}`;
+  let a = adapterCache.get(key);
+  if (!a) {
+    a =
+      s.adapterType === "rpc"
+        ? new RpcAdapter(s.rpc)
+        : new EsploraAdapter(base, s.network);
+    adapterCache.set(key, a);
+  }
+  return a;
+}
+
+const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+function mergeUtxos(prev: Utxo[], incoming: Utxo[]): Utxo[] {
+  const map = new Map<string, Utxo>();
+  for (const u of prev) map.set(`${u.txid}:${u.vout}`, u);
+  for (const u of incoming) {
+    const k = `${u.txid}:${u.vout}`;
+    const existing = map.get(k);
+    map.set(
+      k,
+      existing
+        ? { ...u, selected: existing.selected }
+        : { ...u, selected: true },
+    );
+  }
+  return [...map.values()];
+}
+
+async function mapLimit<T, R>(
+  items: T[],
+  limit: number,
+  fn: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  let i = 0;
+  async function worker() {
+    while (i < items.length) {
+      const idx = i++;
+      results[idx] = await fn(items[idx], idx);
+    }
+  }
+  await Promise.all(
+    Array.from({ length: Math.min(Math.max(1, limit), items.length) }, () =>
+      worker(),
+    ),
+  );
+  return results;
+}
+
+let idleTimer: ReturnType<typeof setTimeout> | null = null;
+function armIdleClear(clear: () => void) {
+  if (idleTimer) clearTimeout(idleTimer);
+  idleTimer = setTimeout(clear, 5 * 60 * 1000);
+}
+function disarmIdleClear() {
+  if (idleTimer) {
+    clearTimeout(idleTimer);
+    idleTimer = null;
+  }
+}
+
+let pendingKeyLines: string[] = [];
+
+function matchKeyLinesToGroups(
+  lines: string[],
+  utxos: Utxo[],
+  network: Network,
+  existing: Map<string, GroupKey>,
+): { next: Map<string, GroupKey>; unmatched: string[] } {
+  const next = new Map(existing);
+  const knownScripts = new Set(
+    utxos.map((u) => u.scriptPubKeyHex.toLowerCase()),
+  );
+  const unmatched: string[] = [];
+
+  for (const line of lines) {
+    const resolved = resolveKeyMaterial(line, network);
+    if (!resolved.key) continue;
+    let matchedAny = false;
+    for (const [type, scriptHex] of Object.entries(
+      resolved.key.scripts,
+    ) as Array<[ScriptType, string]>) {
+      const scriptKey = scriptHex.toLowerCase();
+      if (!knownScripts.has(scriptKey)) continue;
+      matchedAny = true;
+      next.set(scriptKey, {
+        raw: line,
+        kind: resolved.key.kind,
+        wif: resolved.key.kind === "wif" ? line : undefined,
+        pubkeyHex: resolved.key.pubkeyHex,
+        matched: true,
+        matchedType: type,
+        uncompressed: resolved.key.uncompressed,
+        derivedAddress: resolved.key.addresses[type],
+      });
+    }
+    if (!matchedAny) unmatched.push(line);
+  }
+  return { next, unmatched };
+}
+
+export interface AppState {
+  addWifsBatch: (raw: string) => void;
+
+  network: Network;
+  setNetwork: (n: Network) => void;
+
+  keysByScript: Map<string, GroupKey>;
+  setGroupKey: (scriptHex: string, raw: string) => void;
+  clearGroupKey: (scriptHex: string) => void;
+  wipeKeys: () => void;
+  clearAllKeys: () => void;
+
+  changeOverride: string;
+  setChangeOverride: (v: string) => void;
+
+  fetchMode: FetchMode;
+  setFetchMode: (m: FetchMode) => void;
+  fetchAddress: string;
+  setFetchAddress: (v: string) => void;
+  fetchTxid: string;
+  setFetchTxid: (v: string) => void;
+  fetchVout: string;
+  setFetchVout: (v: string) => void;
+
+  utxos: Utxo[];
+  fetchingUtxos: boolean;
+  fetchUtxos: () => Promise<void>;
+  toggleUtxo: (txid: string, vout: number) => void;
+  selectAll: () => void;
+  autoSelect: () => void;
+  clearUtxos: () => void;
+
+  recipients: Recipient[];
+  recipientUnit: Unit;
+  setRecipientUnit: (u: Unit) => void;
+  addRecipient: () => void;
+  updateRecipient: (id: string, patch: Partial<Recipient>) => void;
+  removeRecipient: (id: string) => void;
+  setRecipients: (r: Recipient[]) => void;
+  csvErrors: string[];
+  setCsvErrors: (e: string[]) => void;
+
+  opReturnEnabled: boolean;
+  setOpReturnEnabled: (v: boolean) => void;
+  opReturnMode: "Text" | "Hex";
+  setOpReturnMode: (v: "Text" | "Hex") => void;
+  opReturnValue: string;
+  setOpReturnValue: (v: string) => void;
+
+  satPerVb: number;
+  setSatPerVb: (v: number) => void;
+  feeEstimates: FeeEstimates | null;
+  rbf: boolean;
+  setRbf: (v: boolean) => void;
+
+  adapterType: "esplora" | "rpc";
+  setAdapterType: (t: "esplora" | "rpc") => void;
+  customEsploraUrl: string;
+  setCustomEsploraUrl: (v: string) => void;
+  rpc: RpcConfig;
+  setRpc: (patch: Partial<RpcConfig>) => void;
+  connectionStatus: "disconnected" | "connecting" | "connected" | "error";
+  connectionError: string | null;
+  tipHeight: number | null;
+  networkVerified: boolean;
+  testConnection: () => Promise<void>;
+
+  draft: DraftState | null;
+  buildStatus: "idle" | "building" | "ready" | "error";
+  buildError: string | null;
+  prepare: (opts: { sign: boolean }) => Promise<void>;
+  broadcast: () => Promise<void>;
+  broadcastResult: { txid?: string; error?: string } | null;
+  importSignedPsbt: (b64: string) => Promise<void>;
+  reset: () => void;
+
+  prevTxHexCache: Map<string, string>;
+  fetchPrevTxHex: (txid: string) => Promise<string>;
+
+  previewTab: PreviewTab;
+  setPreviewTab: (t: PreviewTab) => void;
+  nodeModalOpen: boolean;
+  setNodeModalOpen: (v: boolean) => void;
+}
+
+export function buildInputKeyMaps(s: AppState): {
+  inputWifs: Record<string, string>;
+  inputMeta: Record<string, { pubkey?: string }>;
+} {
+  const inputWifs: Record<string, string> = {};
+  const inputMeta: Record<string, { pubkey?: string }> = {};
+  for (const u of s.utxos) {
+    if (!u.selected) continue;
+    const k = s.keysByScript.get(u.scriptPubKeyHex.toLowerCase());
+    if (!k?.matched) continue;
+    const op = `${u.txid}:${u.vout}`;
+    if (k.kind === "wif" && k.wif) inputWifs[op] = k.wif;
+    if (k.pubkeyHex && k.pubkeyHex.length <= 66) {
+      inputMeta[op] = { pubkey: k.pubkeyHex };
+    }
+  }
+  return { inputWifs, inputMeta };
+}
+
+export function largestSelectedGroupAddress(s: AppState): string | null {
+  const sums = new Map<string, { address: string; sum: number }>();
+  for (const u of s.utxos) {
+    if (!u.selected || !u.address) continue;
+    const k = u.scriptPubKeyHex.toLowerCase();
+    const cur = sums.get(k) ?? { address: u.address, sum: 0 };
+    cur.sum += u.valueSats;
+    sums.set(k, cur);
+  }
+  let best: { address: string; sum: number } | null = null;
+  for (const v of sums.values()) {
+    if (!best || v.sum > best.sum) best = v;
+  }
+  return best?.address ?? null;
+}
+
+export function effectiveChangeAddress(s: AppState): string | null {
+  return s.changeOverride.trim() || largestSelectedGroupAddress(s);
+}
+
+export function planInputFromState(s: AppState): PlanInput {
+  const { inputWifs, inputMeta } = buildInputKeyMaps(s);
+  return {
+    network: s.network,
+    utxos: s.utxos,
+    recipients: s.recipients,
+    opReturn: s.opReturnEnabled
+      ? { enabled: true, mode: s.opReturnMode, value: s.opReturnValue }
+      : null,
+    satPerVb: s.satPerVb,
+    rbf: s.rbf,
+    changeAddress: effectiveChangeAddress(s),
+    wif: null,
+    inputWifs,
+    inputMeta,
+  };
+}
+
+const convertRecipient = (r: Recipient, to: Unit): Recipient => {
+  const a = r.amount.trim();
+  if (r.unit === to || !a || a.toUpperCase() === "MAX")
+    return { ...r, unit: to };
+  const sats = satsFromRecipient(r);
+  if (sats === null) return { ...r, unit: to };
+  const amount =
+    to === "SATS"
+      ? String(sats)
+      : `${Math.floor(sats / 1e8)}.${String(sats % 1e8).padStart(8, "0")}`.replace(
+          /\.?0+$/,
+          "",
+        );
+  return { ...r, unit: to, amount };
+};
+
+export const useApp = create<AppState>((set, get) => ({
+  network: "mainnet",
+  setNetwork: (n) => {
+    clearWifCache();
+    clearPlanCache();
+
+    adapterCache.clear();
+    pendingKeyLines = [];
+    disarmIdleClear();
+    set({
+      network: n,
+      utxos: [],
+      keysByScript: new Map(),
+      draft: null,
+      buildError: null,
+      broadcastResult: null,
+      changeOverride: "",
+      fetchAddress: "",
+      fetchTxid: "",
+      fetchVout: "",
+      networkVerified: false,
+      connectionStatus: "disconnected",
+      connectionError: null,
+    });
+    get().testConnection();
+  },
+
+  keysByScript: new Map(),
+  setGroupKey: (scriptHex, raw) => {
+    const s = get();
+    const key = scriptHex.toLowerCase();
+    const lines = raw
+      .split(/[\s,;]+/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    const next = new Map(s.keysByScript);
+
+    if (lines.length === 0) {
+      next.delete(key);
+      set({ keysByScript: next, draft: null });
+      return;
+    }
+
+    let chosen: GroupKey | null = null;
+    for (const line of lines) {
+      const m = matchKeyMaterialToScript(line, scriptHex, s.network);
+      const entry: GroupKey = {
+        raw: m.matched ? line : "",
+        kind: m.key?.kind ?? "wif",
+        wif: m.matched && m.key?.kind === "wif" ? line : undefined,
+        pubkeyHex: m.key?.pubkeyHex,
+        matched: m.matched,
+        matchedType: m.matchedType,
+        uncompressed: m.key?.uncompressed,
+        error: m.matched ? undefined : (m.error ?? "Key mismatch"),
+        derivedAddress: m.matchedType
+          ? m.derivedAddresses?.[m.matchedType]
+          : (m.derivedAddresses?.p2wpkh ??
+            m.derivedAddresses?.p2pkh ??
+            m.derivedAddresses?.p2tr),
+      };
+      if (m.matched) {
+        chosen = entry;
+        break;
+      }
+      if (!chosen) chosen = entry;
+    }
+    if (chosen) next.set(key, chosen);
+    set({ keysByScript: next, draft: null });
+    armIdleClear(() => get().wipeKeys());
+  },
+  clearGroupKey: (scriptHex) => {
+    const next = new Map(get().keysByScript);
+    next.delete(scriptHex.toLowerCase());
+    set({ keysByScript: next, draft: null });
+  },
+  addWifsBatch: (raw) => {
+    const s = get();
+    const lines = raw
+      .split(/[\s,;]+/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    if (lines.length === 0) return;
+
+    const combined = [...pendingKeyLines, ...lines];
+    const { next, unmatched } = matchKeyLinesToGroups(
+      combined,
+      s.utxos,
+      s.network,
+      s.keysByScript,
+    );
+    pendingKeyLines = unmatched;
+
+    set({ keysByScript: next, draft: null });
+    armIdleClear(() => get().wipeKeys());
+  },
+  wipeKeys: () => {
+    clearWifCache();
+    clearPlanCache();
+    pendingKeyLines = [];
+    disarmIdleClear();
+    set({ keysByScript: new Map() });
+  },
+  clearAllKeys: () => {
+    get().wipeKeys();
+  },
+
+  changeOverride: "",
+  setChangeOverride: (v) => set({ changeOverride: v, draft: null }),
+
+  fetchMode: "address",
+  setFetchMode: (m) => set({ fetchMode: m, connectionError: null }),
+  fetchAddress: "",
+  setFetchAddress: (v) => set({ fetchAddress: v }),
+  fetchTxid: "",
+  setFetchTxid: (v) => set({ fetchTxid: v, connectionError: null }),
+  fetchVout: "",
+  setFetchVout: (v) => set({ fetchVout: v, connectionError: null }),
+
+  utxos: [],
+  fetchingUtxos: false,
+  fetchUtxos: async () => {
+    const s = get();
+    set({ fetchingUtxos: true, connectionError: null });
+    try {
+      let incoming: Utxo[] = [];
+      let partialError: string | null = null;
+
+      if (s.fetchMode === "address") {
+        const raw = s.fetchAddress.trim();
+        if (!raw) throw new Error("Enter one or more Bitcoin addresses");
+
+        const addresses = raw
+          .split(/[\s,;]+/)
+          .map((a) => a.trim())
+          .filter(Boolean);
+
+        if (addresses.length === 0)
+          throw new Error("Enter at least one address");
+
+        for (const addr of addresses) {
+          if (/^[0-9a-fA-F]{64}$/.test(addr)) {
+            throw new Error(
+              `"${addr.slice(0, 12)}…" is a txid, not an address. Switch to TXID mode.`,
+            );
+          }
+        }
+
+        const adapter = getAdapter(s);
+        const limit = s.adapterType === "rpc" ? 1 : 4;
+
+        const settled = await mapLimit(addresses, limit, async (addr) => {
+          try {
+            const list = await adapter.getUtxos(addr);
+            return { ok: true as const, addr, list };
+          } catch (e) {
+            return { ok: false as const, addr, error: msg(e) };
+          }
+        });
+
+        const failed = settled.filter(
+          (r): r is { ok: false; addr: string; error: string } => !r.ok,
+        );
+        incoming = settled.flatMap((r) => (r.ok ? r.list : []));
+
+        if (failed.length > 0) {
+          const summary = failed
+            .map((f) => `${f.addr.slice(0, 12)}…: ${f.error}`)
+            .join("; ");
+          if (incoming.length === 0) throw new Error(summary);
+          partialError = `Some addresses failed: ${summary}`;
+        }
+      } else {
+        if (s.adapterType !== "esplora") {
+          throw new Error(
+            "TXID lookup is supported with Esplora only, use Address mode with Bitcoin Core RPC",
+          );
+        }
+        const txid = s.fetchTxid.trim();
+        if (!txid) throw new Error("Enter a transaction ID");
+        const vout =
+          s.fetchVout.trim() === "" ? undefined : Number(s.fetchVout.trim());
+        if (vout !== undefined && !Number.isInteger(vout)) {
+          throw new Error("vout must be an integer");
+        }
+        const adapter = getAdapter(s) as EsploraAdapter;
+        incoming = await adapter.getUtxosByTxid(txid, vout);
+      }
+
+      const adapter = getAdapter(s);
+      let tip: number | null = s.tipHeight;
+      try {
+        const a: any = adapter;
+        if (typeof a.getTipHeight === "function") tip = await a.getTipHeight();
+      } catch {}
+
+      const merged = mergeUtxos(get().utxos, incoming);
+
+      let nextKeys = s.keysByScript;
+      if (pendingKeyLines.length > 0) {
+        const { next, unmatched } = matchKeyLinesToGroups(
+          pendingKeyLines,
+          merged,
+          s.network,
+          s.keysByScript,
+        );
+        pendingKeyLines = unmatched;
+        nextKeys = next;
+      }
+
+      set({
+        utxos: merged,
+        keysByScript: nextKeys,
+        connectionStatus: "connected",
+        connectionError: partialError,
+        tipHeight: tip ?? get().tipHeight,
+        draft: null,
+      });
+    } catch (e) {
+      set({ connectionError: msg(e) });
+    } finally {
+      set({ fetchingUtxos: false });
+    }
+  },
+  toggleUtxo: (txid, vout) => {
+    set({
+      utxos: get().utxos.map((u) =>
+        u.txid === txid && u.vout === vout
+          ? { ...u, selected: !u.selected }
+          : u,
+      ),
+      draft: null,
+    });
+  },
+  selectAll: () => {
+    const all = get().utxos.every((u) => u.selected);
+    set({
+      utxos: get().utxos.map((u) => ({ ...u, selected: !all })),
+      draft: null,
+    });
+  },
+  autoSelect: () => {
+    const s = get();
+    let need = 0;
+    let max = false;
+    for (const r of s.recipients) {
+      if (r.amount.trim().toUpperCase() === "MAX") {
+        max = true;
+        continue;
+      }
+      need += satsFromRecipient(r) ?? 0;
+    }
+    const sorted = [...s.utxos].sort((a, b) => b.valueSats - a.valueSats);
+    const pick = new Set<string>();
+
+    let recipientVb = 0;
+    for (const r of s.recipients) {
+      const chk = isValidAddress(r.address.trim(), s.network);
+      const t: ScriptType = chk.valid ? (chk.scriptType ?? "p2wpkh") : "p2wpkh";
+      recipientVb += OUTPUT_VBYTES[t];
+    }
+    const changeVb = OUTPUT_VBYTES.p2wpkh;
+    const opVb =
+      s.opReturnEnabled && s.opReturnValue
+        ? opReturnOutputVbytes(new TextEncoder().encode(s.opReturnValue).length)
+        : 0;
+    const baseOutVb = TX_OVERHEAD_VBYTES + recipientVb + changeVb + opVb;
+
+    if (max) {
+      for (const u of sorted) pick.add(`${u.txid}:${u.vout}`);
+    } else {
+      let sum = 0;
+      let vb = baseOutVb;
+      for (const u of sorted) {
+        const t = scriptTypeFromHex(u.scriptPubKeyHex);
+        if (!t || t === "p2wsh") continue;
+        pick.add(`${u.txid}:${u.vout}`);
+        sum += u.valueSats;
+        vb += INPUT_VBYTES[t];
+        if (sum >= need + Math.ceil(vb * s.satPerVb)) break;
+      }
+    }
+    set({
+      utxos: s.utxos.map((u) => ({
+        ...u,
+        selected: pick.has(`${u.txid}:${u.vout}`),
+      })),
+      draft: null,
+    });
+  },
+  clearUtxos: () => {
+    pendingKeyLines = [];
+    set({ utxos: [], draft: null });
+  },
+
+  recipients: [{ id: "r1", address: "", amount: "", unit: "BTC" }],
+  recipientUnit: "BTC",
+  setRecipientUnit: (u) => {
+    set({
+      recipientUnit: u,
+      recipients: get().recipients.map((r) => convertRecipient(r, u)),
+      draft: null,
+    });
+  },
+  addRecipient: () =>
+    set({
+      recipients: [
+        ...get().recipients,
+        {
+          id: `r-${Date.now()}`,
+          address: "",
+          amount: "",
+          unit: get().recipientUnit,
+        },
+      ],
+      draft: null,
+    }),
+  updateRecipient: (id, patch) =>
+    set({
+      recipients: get().recipients.map((r) =>
+        r.id === id ? { ...r, ...patch } : r,
+      ),
+      draft: null,
+    }),
+  removeRecipient: (id) =>
+    set({
+      recipients: get().recipients.filter((r) => r.id !== id),
+      draft: null,
+    }),
+  setRecipients: (r) => set({ recipients: r, draft: null }),
+  csvErrors: [],
+  setCsvErrors: (e) => set({ csvErrors: e }),
+
+  opReturnEnabled: false,
+  setOpReturnEnabled: (v) => set({ opReturnEnabled: v, draft: null }),
+  opReturnMode: "Text",
+  setOpReturnMode: (v) => set({ opReturnMode: v, draft: null }),
+  opReturnValue: "",
+  setOpReturnValue: (v) => set({ opReturnValue: v, draft: null }),
+
+  satPerVb: 2,
+  setSatPerVb: (v) => set({ satPerVb: Math.max(1, v), draft: null }),
+  feeEstimates: null,
+  rbf: true,
+  setRbf: (v) => set({ rbf: v, draft: null }),
+
+  adapterType: "esplora",
+  setAdapterType: (t) => {
+    adapterCache.clear();
+    set({
+      adapterType: t,
+      connectionStatus: "disconnected",
+      connectionError: null,
+      networkVerified: false,
+      tipHeight: null,
+      feeEstimates: null,
+    });
+  },
+  customEsploraUrl: "",
+  setCustomEsploraUrl: (v) => {
+    adapterCache.clear();
+    set({
+      customEsploraUrl: v,
+      connectionStatus: "disconnected",
+      connectionError: null,
+      networkVerified: false,
+      tipHeight: null,
+      feeEstimates: null,
+    });
+  },
+  rpc: {
+    url: "http://127.0.0.1:8332",
+    authMode: "userpass",
+    user: "",
+    pass: "",
+    cookie: "",
+  },
+  setRpc: (patch) => {
+    adapterCache.clear();
+    set({
+      rpc: { ...get().rpc, ...patch },
+      connectionStatus: "disconnected",
+      connectionError: null,
+      networkVerified: false,
+      tipHeight: null,
+      feeEstimates: null,
+    });
+  },
+  connectionStatus: "disconnected",
+  connectionError: null,
+  tipHeight: null,
+  networkVerified: false,
+  testConnection: async () => {
+    set({
+      connectionStatus: "connecting",
+      connectionError: null,
+      tipHeight: null,
+    });
+    try {
+      const s = get();
+      const adapter = getAdapter(s);
+
+      let tip: number | null = null;
+      let verified = false;
+      let mismatch: string | null = null;
+
+      if (s.adapterType === "rpc") {
+        const rpc = adapter as RpcAdapter;
+        const chain = await rpc.getChain(); 
+        if (!chain) throw new Error("RPC returned no chain info");
+        const expected =
+          s.network === "mainnet"
+            ? "main"
+            : s.network === "testnet"
+              ? "test"
+              : s.network;
+        if (chain !== expected) {
+          mismatch = `RPC chain "${chain}" does not match ${s.network}`;
+        } else {
+          verified = true;
+        }
+        tip = await rpc.getTipHeight(); 
+      } else {
+        const esplora = adapter as EsploraAdapter;
+        tip = await esplora.getTipHeight();
+        if (tip === null) throw new Error("Esplora did not return tip height");
+
+        const g = await esplora.getGenesisHash();
+        if (g && g.toLowerCase() !== GENESIS_BY_NETWORK[s.network]) {
+          mismatch = `Backend genesis ${g.slice(0, 8)}… does not match ${s.network}`;
+        } else if (g) {
+          verified = true;
+        }
+      }
+
+      if (mismatch) throw new Error(mismatch);
+
+      const est = await adapter.estimateFees();
+      set({
+        connectionStatus: "connected",
+        feeEstimates: est,
+        tipHeight: tip,
+        networkVerified: verified,
+        connectionError: null,
+      });
+    } catch (e) {
+      set({
+        connectionStatus: "error",
+        connectionError: msg(e),
+        networkVerified: false,
+        tipHeight: null,
+        feeEstimates: null,
+      });
+    }
+  },
+
+  draft: null,
+  buildStatus: "idle",
+  buildError: null,
+  broadcastResult: null,
+
+  prevTxHexCache: new Map(),
+  fetchPrevTxHex: async (txid) => {
+    const cached = get().prevTxHexCache.get(txid);
+    if (cached) return cached;
+    const hex = await getAdapter(get()).getPrevTxHex(txid);
+    const next = new Map(get().prevTxHexCache);
+    next.set(txid, hex);
+    set({ prevTxHexCache: next });
+    return hex;
+  },
+
+  prepare: async ({ sign }) => {
+    const s = get();
+    set({
+      buildStatus: "building",
+      buildError: null,
+      broadcastResult: null,
+      draft: null,
+    });
+    try {
+      const adapter = getAdapter(s);
+      const selected = s.utxos.filter((u) => u.selected);
+      if (selected.length === 0) throw new Error("Select at least one UTXO");
+
+      if (sign) {
+        for (const u of selected) {
+          const k = s.keysByScript.get(u.scriptPubKeyHex.toLowerCase());
+          if (!k?.matched || k.kind !== "wif") {
+            throw new Error(
+              `Missing WIF for selected input ${u.txid.slice(0, 8)}…:${u.vout}`,
+            );
+          }
+        }
+      }
+
+      await mapLimit(selected, 4, async (u) => {
+        const st = await adapter.getOutspend(u.txid, u.vout);
+        if (st.spent) {
+          throw new Error(
+            `UTXO ${u.txid.slice(0, 8)}…:${u.vout} is already spent`,
+          );
+        }
+        return true;
+      });
+
+      const input = planInputFromState(s);
+      const res = await buildTransaction({
+        ...input,
+        sign,
+        getPrevTxHex: (txid) => s.fetchPrevTxHex(txid),
+        prevTxHexCache: s.prevTxHexCache,
+      });
+
+      let dryRun: DraftState["dryRun"] = null;
+      if (res.rawHex && adapter.supportsDryRun) {
+        dryRun = await adapter.testAccept(res.rawHex);
+      }
+
+      set({ draft: { ...res, dryRun }, buildStatus: "ready" });
+      if (sign) get().wipeKeys();
+    } catch (e) {
+      set({ buildStatus: "error", buildError: msg(e) });
+    }
+  },
+  broadcast: async () => {
+    const s = get();
+    const raw = s.draft?.rawHex;
+    if (!raw) return;
+    if (s.broadcastResult?.txid) return;
+    if (s.connectionStatus !== "connected") {
+      set({
+        broadcastResult: {
+          error:
+            "Backend not connected, test the connection before broadcasting",
+        },
+      });
+      return;
+    }
+    if (s.draft?.dryRun && !s.draft.dryRun.allowed) {
+      set({
+        broadcastResult: {
+          error:
+            "Rejected by testmempoolaccept: " +
+            (s.draft.dryRun.reason ?? "unknown"),
+        },
+      });
+      return;
+    }
+    try {
+      const txid = await getAdapter(s).broadcast(raw);
+      if (s.draft?.txid && txid !== s.draft.txid) {
+        set({
+          broadcastResult: {
+            error: `Backend returned txid ${txid}, expected ${s.draft.txid}, check an explorer before retrying`,
+          },
+        });
+        return;
+      }
+      set({ broadcastResult: { txid } });
+    } catch (e) {
+      set({ broadcastResult: { error: msg(e) } });
+    }
+  },
+  importSignedPsbt: async (b64) => {
+    const s = get();
+    try {
+      const psbt = bitcoin.Psbt.fromBase64(b64.trim(), {
+        network: toBitcoinNetwork(s.network),
+      });
+      const selected = s.utxos.filter((u) => u.selected);
+      const plan = computePlan(planInputFromState(s));
+      if (plan.errors.length) {
+        throw new Error(
+          "Fix current form errors before importing: " + plan.errors[0],
+        );
+      }
+
+      for (let i = 0; i < psbt.data.inputs.length; i++) {
+        const inp = psbt.data.inputs[i];
+        if (!inp.finalScriptSig && !inp.finalScriptWitness) {
+          try {
+            psbt.finalizeInput(i);
+          } catch (e) {
+            throw new Error(`Input ${i} not signed/finalizable: ${msg(e)}`);
+          }
+        }
+      }
+
+      const tx = psbt.extractTransaction();
+      const rawHex = tx.toHex();
+
+      const sc: SelfCheckResult = selfCheckTx({
+        rawHex,
+        plan,
+        selectedUtxos: selected,
+        network: s.network,
+        satPerVb: s.satPerVb,
+        rbf: s.rbf,
+        unsigned: false,
+      });
+      if (!sc.ok) {
+        throw new Error(
+          "Imported tx doesn't match your plan: " + sc.errors.join("; "),
+        );
+      }
+
+      const adapter = getAdapter(s);
+      const dryRun = adapter.supportsDryRun
+        ? await adapter.testAccept(rawHex)
+        : null;
+
+      set({
+        draft: {
+          plan,
+          psbtBase64: b64.trim(),
+          rawHex,
+          unsignedHex: null,
+          unsignedTxid: null,
+          txid: tx.getId(),
+          signed: true,
+          selfCheck: sc,
+          dryRun,
+        },
+        buildStatus: "ready",
+        buildError: null,
+      });
+    } catch (e) {
+      set({
+        buildStatus: "error",
+        buildError: "PSBT import failed: " + msg(e),
+      });
+    }
+  },
+  reset: () => {
+    clearWifCache();
+    clearPlanCache();
+    pendingKeyLines = [];
+    disarmIdleClear();
+    set({
+      utxos: [],
+      recipients: [
+        {
+          id: `r-${Date.now()}`,
+          address: "",
+          amount: "",
+          unit: get().recipientUnit,
+        },
+      ],
+      opReturnEnabled: false,
+      opReturnMode: "Text",
+      opReturnValue: "",
+      draft: null,
+      buildStatus: "idle",
+      buildError: null,
+      broadcastResult: null,
+      fetchAddress: "",
+      fetchTxid: "",
+      fetchVout: "",
+      fetchMode: "address",
+      changeOverride: "",
+      csvErrors: [],
+      keysByScript: new Map(),
+      prevTxHexCache: new Map(),
+    });
+  },
+
+  previewTab: "Flow",
+  setPreviewTab: (t) => set({ previewTab: t }),
+  nodeModalOpen: false,
+  setNodeModalOpen: (v) => set({ nodeModalOpen: v }),
+}));
+
+export function usePlan(): Plan {
+  const s = useApp();
+  return useMemo(
+    () => computePlan(planInputFromState(s)),
+    [
+      s.network,
+      s.utxos,
+      s.recipients,
+      s.opReturnEnabled,
+      s.opReturnMode,
+      s.opReturnValue,
+      s.satPerVb,
+      s.rbf,
+      s.keysByScript,
+      s.changeOverride,
+    ],
+  );
+}
