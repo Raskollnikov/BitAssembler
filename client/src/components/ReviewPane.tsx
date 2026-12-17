@@ -4,6 +4,7 @@ import { useApp, usePlan, buildInputKeyMaps } from "../store";
 import { FlowDiagram } from "./FlowDiagram";
 import { buildUnsignedPsbtSync } from "../lib/builder";
 import type { Network } from "../lib/types";
+import { NodeVerifySection } from "./NodeVerifySection";
 
 const satsToBtc = (s: number) => (s / 1e8).toFixed(8);
 const short = (s: string, n = 8) =>
@@ -340,6 +341,10 @@ export function ReviewPane() {
                   : `testmempoolaccept: ${s.draft.dryRun.reason}`}
               </div>
             )}
+            <NodeVerifySection
+              psbtBase64={psbtBase64}
+              rawHex={s.draft?.rawHex ?? null}
+            />
           </>
         )}
 

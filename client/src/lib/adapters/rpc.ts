@@ -186,6 +186,18 @@ export class RpcAdapter implements ChainAdapter {
     return { allowed: !!first?.allowed, reason: first?.["reject-reason"] };
   }
 
+  async decodePsbt(psbtBase64: string): Promise<any> {
+    return this.call("decodepsbt", [psbtBase64]);
+  }
+
+  async analyzePsbt(psbtBase64: string): Promise<any> {
+    return this.call("analyzepsbt", [psbtBase64]);
+  }
+
+  async testAcceptRaw(rawHex: string): Promise<any> {
+    return this.call("testmempoolaccept", [[rawHex]]);
+  }
+
   async broadcast(rawHex: string): Promise<string> {
     return this.call("sendrawtransaction", [rawHex]);
   }

@@ -345,6 +345,19 @@ export interface AppState {
   setPreviewTab: (t: PreviewTab) => void;
   nodeModalOpen: boolean;
   setNodeModalOpen: (v: boolean) => void;
+
+  nodeVerify: {
+    type: "decodepsbt" | "analyzepsbt" | "testmempoolaccept";
+    loading: boolean;
+    data?: any;
+    error?: string;
+  } | null;
+  runNodeVerify: (
+    type: "decodepsbt" | "analyzepsbt" | "testmempoolaccept",
+    psbtBase64: string | null,
+    rawHex: string | null,
+  ) => Promise<void>;
+  clearNodeVerify: () => void;
 }
 
 export function buildInputKeyMaps(s: AppState): {
@@ -422,6 +435,7 @@ const convertRecipient = (r: Recipient, to: Unit): Recipient => {
 
 export const useApp = create<AppState>((set, get) => ({
   offlineMode: false,
+
   utxoTags: loadTags(),
 
   network: "mainnet",
@@ -437,6 +451,7 @@ export const useApp = create<AppState>((set, get) => ({
       utxos: [],
       keysByScript: new Map(),
       draft: null,
+      nodeVerify: null,
       buildError: null,
       broadcastResult: null,
       changeOverride: "",
@@ -463,6 +478,7 @@ export const useApp = create<AppState>((set, get) => ({
       buildError: null,
       broadcastResult: null,
       draft: null,
+      nodeVerify: null,
     });
     if (!v) get().testConnection();
   },
@@ -1175,6 +1191,7 @@ export const useApp = create<AppState>((set, get) => ({
       buildError: null,
       broadcastResult: null,
       draft: null,
+      nodeVerify: null,
     });
     try {
       const adapter = getAdapter(s);
@@ -1273,6 +1290,7 @@ export const useApp = create<AppState>((set, get) => ({
   },
   importSignedPsbt: async (b64) => {
     const s = get();
+    set({ nodeVerify: null });
     try {
       const psbt = bitcoin.Psbt.fromBase64(b64.trim(), {
         network: toBitcoinNetwork(s.network),
@@ -1360,6 +1378,7 @@ export const useApp = create<AppState>((set, get) => ({
       opReturnMode: "Text",
       opReturnValue: "",
       draft: null,
+      nodeVerify: null,
       buildStatus: "idle",
       buildError: null,
       broadcastResult: null,
@@ -1378,6 +1397,44 @@ export const useApp = create<AppState>((set, get) => ({
   setPreviewTab: (t) => set({ previewTab: t }),
   nodeModalOpen: false,
   setNodeModalOpen: (v) => set({ nodeModalOpen: v }),
+  nodeVerify: null,
+  runNodeVerify: async (type, psbtBase64Arg, rawHexArg) => {
+    const s = get();
+    if (s.adapterType !== "rpc" || s.connectionStatus !== "connected") {
+      set({
+        nodeVerify: {
+          type,
+          loading: false,
+          error:
+            "Bitcoin Core RPC is not connected — copy the CLI commands and run them on your node instead",
+        },
+      });
+      return;
+    }
+    const adapter = getAdapter(s) as RpcAdapter;
+    set({ nodeVerify: { type, loading: true } });
+    try {
+      let data: any;
+      if (type === "decodepsbt") {
+        const psbt = psbtBase64Arg ?? s.draft?.psbtBase64 ?? null;
+        if (!psbt) throw new Error("No PSBT available — export or sign first");
+        data = await adapter.decodePsbt(psbt);
+      } else if (type === "analyzepsbt") {
+        const psbt = psbtBase64Arg ?? s.draft?.psbtBase64 ?? null;
+        if (!psbt) throw new Error("No PSBT available — export or sign first");
+        data = await adapter.analyzePsbt(psbt);
+      } else {
+        const raw = rawHexArg ?? s.draft?.rawHex ?? null;
+        if (!raw) throw new Error("No signed tx hex available — sign first");
+        data = await adapter.testAcceptRaw(raw);
+      }
+      set({ nodeVerify: { type, loading: false, data } });
+    } catch (e) {
+      set({ nodeVerify: { type, loading: false, error: msg(e) } });
+    }
+  },
+
+  clearNodeVerify: () => set({ nodeVerify: null }),
 }));
 
 export function usePlan(): Plan {

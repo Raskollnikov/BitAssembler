@@ -156,7 +156,7 @@ export function NodeModal() {
                     className="w-full bg-slate-950 border border-slate-700 rounded-md px-2.5 py-1.5 font-mono"
                   />
                 )}
-                <div className="bg-slate-950 border border-slate-800 rounded-md p-2.5 text-slate-400 space-y-1 text-[10px]">
+                <div className="bg-slate-950 border border-slate-800 rounded-md p-2.5 text-slate-400 space-y-1 text-[14px]">
                   <div>
                     • Core&apos;s RPC server sends no CORS headers: browsers
                     need a reverse proxy (e.g. nginx) that adds them and answers
