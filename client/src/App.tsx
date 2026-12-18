@@ -26,7 +26,8 @@ export default function App() {
     .replace(/^https?:\/\//, "")
     .replace(/\/api$/, "");
   const tipText = s.tipHeight ? ` · ${s.tipHeight.toLocaleString()}` : "";
-  const activeNav = s.previewTab === "Raw Hex" ? "psbt" : "build";
+  const activeNav =
+    s.previewTab === "Raw Hex" || s.previewTab === "Inspect" ? "psbt" : "build";
 
   return (
     <div className="min-h-screen bg-[#0b0d12] text-slate-100 flex flex-col text-sm">

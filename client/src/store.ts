@@ -35,7 +35,7 @@ import { selfCheckTx } from "./lib/selfcheck";
 import type { SelfCheckResult } from "./lib/selfcheck";
 
 type FetchMode = "address" | "txid";
-type PreviewTab = "Flow" | "Overview" | "Raw Hex";
+type PreviewTab = "Flow" | "Overview" | "Raw Hex" | "Inspect";
 type Unit = "BTC" | "SATS";
 
 interface RpcConfig {

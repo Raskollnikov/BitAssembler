@@ -1,10 +1,11 @@
 import { useMemo, useState } from "react";
-import { Copy, Download, AlertTriangle, ExternalLink } from "lucide-react";
+import { Copy, Download, ExternalLink } from "lucide-react";
 import { useApp, usePlan, buildInputKeyMaps } from "../store";
 import { FlowDiagram } from "./FlowDiagram";
 import { buildUnsignedPsbtSync } from "../lib/builder";
 import type { Network } from "../lib/types";
 import { NodeVerifySection } from "./NodeVerifySection";
+import { InspectorPanel } from "./InspectorPanel";
 
 const satsToBtc = (s: number) => (s / 1e8).toFixed(8);
 const short = (s: string, n = 8) =>
@@ -110,7 +111,7 @@ export function ReviewPane() {
     <section className="col-span-12 lg:col-span-4 bg-[#121620] border border-slate-800 rounded-lg p-3 flex flex-col min-h-0">
       <div className="font-semibold text-xs mb-2">Review</div>
       <div className="flex gap-3 border-b border-slate-800 mb-2 text-xs">
-        {(["Flow", "Overview", "Raw Hex"] as const).map((t) => (
+        {(["Flow", "Overview", "Raw Hex", "Inspect"] as const).map((t) => (
           <button
             key={t}
             onClick={() => s.setPreviewTab(t)}
@@ -231,7 +232,6 @@ export function ReviewPane() {
             </div>
 
             <div className="bg-amber-950/30 border border-amber-800/40 rounded p-2 text-[10px] text-amber-300 flex gap-2">
-              <AlertTriangle size={14} className="shrink-0 mt-0.5" />
               <div>
                 Bitcoin transactions are irreversible. Double-check all
                 addresses and amounts.
@@ -346,6 +346,14 @@ export function ReviewPane() {
               rawHex={s.draft?.rawHex ?? null}
             />
           </>
+        )}
+
+        {s.previewTab === "Inspect" && (
+          <InspectorPanel
+            rawHex={s.draft?.rawHex ?? null}
+            unsignedHex={unsignedHex}
+            psbtBase64={psbtBase64}
+          />
         )}
 
         {plan.errors.length > 0 && (
