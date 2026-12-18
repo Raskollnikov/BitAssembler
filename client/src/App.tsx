@@ -30,7 +30,7 @@ export default function App() {
     s.previewTab === "Raw Hex" || s.previewTab === "Inspect" ? "psbt" : "build";
 
   return (
-    <div className="min-h-screen bg-[#0b0d12] text-slate-100 flex flex-col text-sm">
+    <div className="h-screen overflow-hidden bg-[#0b0d12] text-slate-100 flex flex-col text-sm">
       <header className="h-12 border-b border-slate-800 bg-[#0e1118] px-3 flex items-center justify-between shrink-0">
         <div className="flex items-center gap-2.5">
           <div className="w-7 h-7 rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center font-bold text-orange-400 text-base">
@@ -112,7 +112,7 @@ export default function App() {
         </div>
       </header>
 
-      <main className="flex-1 grid grid-cols-12 gap-3 p-3 overflow-hidden min-h-0">
+      <main className="flex-1 min-h-0 min-w-0 grid grid-cols-12 gap-3 p-3 overflow-hidden">
         <SourcesPane />
         <ComposePane />
         <ReviewPane />

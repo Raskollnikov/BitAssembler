@@ -1,5 +1,32 @@
 @import "tailwindcss";
 
+html {
+  font-size: 18px;
+}
+
+.overflow-auto,
+.overflow-y-auto,
+.overflow-x-auto {
+  scrollbar-gutter: stable;
+}
+
+[class~="text-[9px]"] {
+  font-size: 0.6875rem;
+  line-height: 1.35;
+}
+[class~="text-[10px]"] {
+  font-size: 0.75rem;
+  line-height: 1.4;
+}
+[class~="text-[11px]"] {
+  font-size: 0.8125rem;
+  line-height: 1.45;
+}
+[class~="text-[12px]"] {
+  font-size: 0.875rem;
+  line-height: 1.45;
+}
+
 :root {
   color-scheme: dark;
   --bg: #0b0d12;
@@ -12,6 +39,7 @@ html,
 body,
 #root {
   height: 100%;
+  overflow: hidden;
   background: var(--bg);
   color: #e2e8f0;
 }

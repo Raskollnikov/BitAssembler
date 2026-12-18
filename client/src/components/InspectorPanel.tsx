@@ -19,7 +19,7 @@ interface Props {
 }
 
 type SubTab = "tx" | "diff" | "psbt";
-type HexSize = 10 | 12.5 | 14;
+type HexSize = 13 | 15.5 | 18;
 
 const FIELD_COLOR: Record<FieldKind, string> = {
   version: "text-sky-400",
@@ -43,7 +43,7 @@ export function InspectorPanel({ rawHex, unsignedHex, psbtBase64 }: Props) {
   const [tab, setTab] = useState<SubTab>("tx");
   const [hovered, setHovered] = useState<FieldSegment | null>(null);
   const [picked, setPicked] = useState<FieldSegment | null>(null);
-  const [hexSize, setHexSize] = useState<HexSize>(12.5);
+  const [hexSize, setHexSize] = useState<HexSize>(15.5);
 
   const primaryHex = rawHex ?? unsignedHex;
   const usingSigned = !!rawHex;
@@ -91,7 +91,6 @@ export function InspectorPanel({ rawHex, unsignedHex, psbtBase64 }: Props) {
     );
   }
 
-  
   const active = hovered ?? picked;
 
   return (
@@ -180,7 +179,7 @@ function TxFieldsView({
         {tx.hasWitness ? "SegWit (has witness)" : "legacy (no witness)"}
       </div>
 
-      <div className="bg-slate-900 border border-slate-800 rounded p-2.5 text-[11px] h-[96px] overflow-auto space-y-1">
+      <div className="bg-slate-900 border border-slate-800 rounded p-2.5 text-[11px] h-[112px] overflow-auto space-y-1">
         {active ? (
           <>
             <div className="flex justify-between gap-2">
@@ -233,7 +232,7 @@ function TxFieldsView({
       <div className="flex items-center justify-between text-[10px] text-slate-500">
         <span>Hover a colored field to see what it means; click to pin.</span>
         <div className="flex gap-1">
-          {([10, 12.5, 14] as const).map((z) => (
+          {([13, 15.5, 18] as const).map((z) => (
             <button
               key={z}
               onClick={() => onHexSizeChange(z)}
@@ -243,7 +242,7 @@ function TxFieldsView({
                   : "border-slate-700 text-slate-400 hover:text-slate-200"
               }`}
             >
-              {z === 10 ? "S" : z === 12.5 ? "M" : "L"}
+              {z === 13 ? "S" : z === 15.5 ? "M" : "L"}
             </button>
           ))}
         </div>
@@ -356,7 +355,7 @@ function DiffView({
         </div>
       </div>
 
-      <pre className="bg-slate-950 border border-slate-800 rounded p-2 font-mono text-[10px] break-all whitespace-pre-wrap max-h-[260px] overflow-auto leading-relaxed">
+      <pre className="bg-slate-950 border border-slate-800 rounded p-2 font-mono text-[12px] break-all whitespace-pre-wrap max-h-[260px] overflow-auto leading-relaxed">
         {diff.segments.map((seg, i) => (
           <span
             key={i}

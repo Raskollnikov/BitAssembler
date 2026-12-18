@@ -122,7 +122,7 @@ export function ReviewPane() {
   const changeCustom = !!s.changeOverride.trim();
 
   return (
-    <section className="col-span-12 lg:col-span-4 bg-[#121620] border border-slate-800 rounded-lg p-3 flex flex-col min-h-0">
+    <section className="col-span-12 lg:col-span-4 min-w-0 bg-[#121620] border border-slate-800 rounded-lg p-3 flex flex-col min-h-0 overflow-hidden">
       <div className="font-semibold text-xs mb-2">Review</div>
       <div className="flex gap-3 border-b border-slate-800 mb-2 text-xs">
         {(["Flow", "Overview", "Raw Hex", "Inspect"] as const).map((t) => (
@@ -135,19 +135,29 @@ export function ReviewPane() {
           </button>
         ))}
       </div>
-
-      <div className="flex-1 overflow-auto text-[11px] space-y-2.5">
+      <div className="flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden text-[11px] space-y-2.5">
         {s.previewTab === "Flow" && (
           <>
-            <div className="text-[10px] text-slate-400 font-mono">
-              In {satsToBtc(plan.inputSumSats)} → Out{" "}
-              {satsToBtc(plan.outputSumSats)} + Fee{" "}
-              {plan.feeSats.toLocaleString()} sats ({s.satPerVb} sat/vB)
-              {plan.pendingChangeSats > 0
-                ? ` · Change ${satsToBtc(plan.pendingChangeSats)} (needs address)`
-                : changeOutput
-                  ? ` · Change ${satsToBtc(changeOutput.valueSats)}`
-                  : ""}
+            <div className="text-[10px] text-slate-400 font-mono flex flex-wrap gap-x-3 gap-y-0.5">
+              <span className="whitespace-nowrap">
+                In {satsToBtc(plan.inputSumSats)}
+              </span>
+              <span className="whitespace-nowrap">
+                → Out {satsToBtc(plan.outputSumSats)}
+              </span>
+              <span className="whitespace-nowrap">
+                + Fee {plan.feeSats.toLocaleString()} sats ({s.satPerVb} sat/vB)
+              </span>
+              {plan.pendingChangeSats > 0 && (
+                <span className="text-amber-300 whitespace-nowrap">
+                  Change {satsToBtc(plan.pendingChangeSats)} (needs address)
+                </span>
+              )}
+              {plan.pendingChangeSats === 0 && changeOutput && (
+                <span className="whitespace-nowrap">
+                  Change {satsToBtc(changeOutput.valueSats)}
+                </span>
+              )}
             </div>
             <FlowDiagram
               selectedUtxos={selected}
@@ -158,6 +168,7 @@ export function ReviewPane() {
               pendingChangeSats={plan.pendingChangeSats}
               vsize={Math.ceil(plan.vsize)}
               rate={s.satPerVb}
+              changeCustom={changeCustom}
             />
           </>
         )}

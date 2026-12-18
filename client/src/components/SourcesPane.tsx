@@ -245,7 +245,7 @@ function BatchWifBox() {
   };
 
   return (
-    <div className="mb-2 border border-slate-800 rounded-md bg-slate-950/60 p-2">
+    <div className="mb-2 shrink-0 border border-slate-800 rounded-md bg-slate-950/60 p-2">
       <div className="text-[10px] text-slate-400 mb-1">
         Paste multiple WIFs / pubkeys (auto-match to loaded groups)
       </div>
@@ -289,7 +289,7 @@ function PrivacyFilter({
     { k: "unlabeled", label: "Unlabeled" },
   ];
   return (
-    <div className="flex gap-1 text-[10px] mb-2 flex-wrap">
+    <div className="flex gap-1 text-[10px] mb-2 shrink-0 flex-wrap">
       {options.map((o) => (
         <button
           key={o.k}
@@ -492,6 +492,7 @@ export function SourcesPane() {
   const fetchingUtxos = useApp((s) => s.fetchingUtxos);
   const connectionError = useApp((s) => s.connectionError);
   const offlineMode = useApp((s) => s.offlineMode);
+  const utxoTags = useApp((s) => s.utxoTags);
 
   const setFetchMode = useApp((s) => s.setFetchMode);
   const setFetchAddress = useApp((s) => s.setFetchAddress);
@@ -532,8 +533,8 @@ export function SourcesPane() {
   const txidOnRpc = fetchMode === "txid" && adapterType === "rpc";
 
   return (
-    <section className="col-span-12 lg:col-span-3 flex flex-col gap-3 min-h-0 overflow-auto">
-      <div className="bg-[#121620] border border-slate-800 rounded-lg p-3">
+    <section className="col-span-12 lg:col-span-3 min-w-0 flex flex-col gap-3 min-h-0 overflow-hidden">
+      <div className="bg-[#121620] border border-slate-800 rounded-lg p-3 shrink-0 min-w-0">
         <div className="flex items-center justify-between mb-2">
           <div className="font-semibold text-xs">Sources</div>
           {!offlineMode && (
@@ -636,8 +637,8 @@ export function SourcesPane() {
         )}
       </div>
 
-      <div className="bg-[#121620] border border-slate-800 rounded-lg p-3 flex-1 min-h-[180px] flex flex-col">
-        <div className="flex items-center justify-between mb-2">
+      <div className="bg-[#121620] border border-slate-800 rounded-lg p-3 flex-1 min-h-0 min-w-0 flex flex-col">
+        <div className="flex items-center justify-between mb-2 shrink-0 min-w-0">
           <div className="font-semibold text-xs">
             UTXOs ({utxos.length})
             {groups.length > 0 && (
@@ -648,7 +649,7 @@ export function SourcesPane() {
             )}
           </div>
           {utxos.length > 0 && (
-            <div className="flex gap-2">
+            <div className="flex gap-2 shrink-0">
               <button
                 onClick={() =>
                   navigator.clipboard?.writeText(exportUtxosJson())
@@ -678,7 +679,7 @@ export function SourcesPane() {
           <>
             <PrivacyFilter value={privacyFilter} onChange={setPrivacyFilter} />
             <BatchWifBox />
-            <div className="flex-1 overflow-auto space-y-3 pr-1">
+            <div className="flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden space-y-3 pr-1">
               {filteredGroups.map((g) => (
                 <UtxoGroupCard key={g.scriptPubKeyHex} group={g} />
               ))}
@@ -691,23 +692,23 @@ export function SourcesPane() {
           </>
         )}
 
-        <div className="mt-2 pt-2 border-t border-slate-800 flex items-center justify-between text-[11px]">
-          <div className="flex gap-3">
+        <div className="mt-2 pt-2 shrink-0 min-w-0 border-t border-slate-800 flex flex-wrap items-center justify-between gap-y-1 gap-x-3 text-[11px]">
+          <div className="flex flex-wrap gap-x-3 gap-y-1">
             <button
               onClick={() => autoSelect()}
               disabled={!utxos.length}
-              className="text-slate-400 hover:text-slate-200 disabled:opacity-40"
+              className="text-slate-400 hover:text-slate-200 disabled:opacity-40 whitespace-nowrap"
             >
               Auto-select
             </button>
             <button
               onClick={() => selectAll()}
               disabled={!utxos.length}
-              className="text-slate-400 hover:text-slate-200 disabled:opacity-40"
+              className="text-slate-400 hover:text-slate-200 disabled:opacity-40 whitespace-nowrap"
             >
               Select All
             </button>
-            {Object.keys(useApp.getState().utxoTags).length > 0 && (
+            {Object.keys(utxoTags).length > 0 && (
               <button
                 onClick={() => {
                   if (
@@ -718,14 +719,14 @@ export function SourcesPane() {
                     clearAllUtxoTags();
                   }
                 }}
-                className="text-slate-500 hover:text-slate-300"
+                className="text-slate-500 hover:text-slate-300 whitespace-nowrap"
                 title="Clear all saved labels/tags"
               >
                 Clear tags
               </button>
             )}
           </div>
-          <div className="text-slate-400">
+          <div className="text-slate-400 whitespace-nowrap">
             Total:{" "}
             <span className="font-mono text-slate-200">
               {satsToBtc(totalSelected)} BTC

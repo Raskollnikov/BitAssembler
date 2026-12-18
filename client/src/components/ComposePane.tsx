@@ -65,7 +65,13 @@ export function ComposePane() {
         const savings = Math.round((vsAll - vsOne) * s.satPerVb);
         if (savings > 0) {
           const txid = u.txid.slice(0, 6);
-          return `1 input ( ${txid}:${u.vout} ) would save ~${savings.toLocaleString()} sats`;
+          const maxVal = Math.max(...selected.map((x) => x.valueSats));
+          const isLargest = u.valueSats === maxVal;
+          const zeroConf = u.confirmations === 0;
+          const base = `${isLargest ? "Largest input" : "1 input"} (${txid}:${u.vout}) alone covers this - dropping the other ${selected.length - 1} saves ~${savings.toLocaleString()} sats`;
+          return zeroConf
+            ? `${base}. This input is 0-conf (chains on an unconfirmed parent)`
+            : base;
         }
       }
     }
@@ -101,8 +107,8 @@ export function ComposePane() {
   const defaultChange = largestSelectedGroupAddress(s);
 
   return (
-    <section className="col-span-12 lg:col-span-5 flex flex-col gap-3 min-h-0 overflow-auto">
-      <div className="bg-[#121620] border border-slate-800 rounded-lg p-3">
+    <section className="col-span-12 lg:col-span-5 min-w-0 flex flex-col gap-3 min-h-0 overflow-y-auto overflow-x-hidden">
+      <div className="bg-[#121620] border border-slate-800 rounded-lg p-3 shrink-0 min-w-0">
         <div className="flex items-center justify-between mb-2">
           <div className="font-semibold text-xs">1. Recipients</div>
           <div className="flex items-center gap-2">
