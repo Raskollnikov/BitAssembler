@@ -1,11 +1,13 @@
 import { useMemo, useState } from "react";
-import { Copy, Download, ExternalLink } from "lucide-react";
+import { Copy, Download, ExternalLink, QrCode } from "lucide-react";
 import { useApp, usePlan, buildInputKeyMaps } from "../store";
 import { FlowDiagram } from "./FlowDiagram";
 import { buildUnsignedPsbtSync } from "../lib/builder";
 import type { Network } from "../lib/types";
 import { NodeVerifySection } from "./NodeVerifySection";
 import { InspectorPanel } from "./InspectorPanel";
+
+import { PsbtQrModal } from "./PsbtQrModal";
 
 const satsToBtc = (s: number) => (s / 1e8).toFixed(8);
 const short = (s: string, n = 8) =>
@@ -51,11 +53,13 @@ function download(name: string, text: string) {
 function ImportPsbtBox() {
   const importSignedPsbt = useApp((s) => s.importSignedPsbt);
   const [val, setVal] = useState("");
+
   return (
     <div className="pt-2 border-t border-slate-800">
       <div className="text-slate-400 text-[10px] mb-1">
         Import signed PSBT (base64)
       </div>
+
       <textarea
         id="import-psbt"
         name="import-psbt"
@@ -65,13 +69,23 @@ function ImportPsbtBox() {
         placeholder="cHNidP8... (paste signed PSBT base64)"
         className="w-full bg-slate-950 border border-slate-700 rounded-md p-2 text-[10px] font-mono"
       />
-      <button
-        onClick={() => importSignedPsbt(val)}
-        disabled={!val.trim()}
-        className="mt-1.5 w-full border border-slate-700 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-100 font-medium text-xs rounded-md py-1.5"
-      >
-        Finalize & Load Signed PSBT
-      </button>
+
+      <div className="flex flex-col gap-1.5 mt-1.5">
+        <button
+          onClick={() => importSignedPsbt(val)}
+          disabled={!val.trim()}
+          className="w-full border border-slate-700 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-100 font-medium text-xs rounded-md py-1.5"
+        >
+          Finalize & Load Signed PSBT
+        </button>
+
+        <button
+          onClick={() => useApp.getState().openQrModal("import")}
+          className="w-full border border-slate-700 bg-slate-950 hover:bg-slate-800 text-slate-200 font-medium text-xs rounded-md py-1.5 flex items-center justify-center gap-1"
+        >
+          <QrCode size={12} /> Scan signed PSBT QR
+        </button>
+      </div>
     </div>
   );
 }
@@ -310,6 +324,13 @@ export function ReviewPane() {
                   >
                     <Download size={10} /> Download .psbt
                   </button>
+                  <button
+                    onClick={() => s.openQrModal("export")}
+                    className="text-[10px] border border-slate-700 rounded px-2 py-1 hover:bg-slate-800 flex items-center gap-1"
+                    title="Show animated QR for air-gapped signing"
+                  >
+                    <QrCode size={10} /> Show QR
+                  </button>
                 </div>
                 <pre className="bg-slate-950 border border-slate-800 rounded p-2 font-mono text-[10px] break-all whitespace-pre-wrap max-h-[160px] overflow-auto text-slate-400">
                   {psbtBase64}
@@ -378,6 +399,8 @@ export function ReviewPane() {
           </div>
         )}
       </div>
+
+      {s.qrModal && <PsbtQrModal psbtBase64={psbtBase64} />}
     </section>
   );
 }

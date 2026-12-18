@@ -358,6 +358,10 @@ export interface AppState {
     rawHex: string | null,
   ) => Promise<void>;
   clearNodeVerify: () => void;
+
+  qrModal: { mode: "export" | "import" } | null;
+  openQrModal: (mode: "export" | "import") => void;
+  closeQrModal: () => void;
 }
 
 export function buildInputKeyMaps(s: AppState): {
@@ -1435,6 +1439,10 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   clearNodeVerify: () => set({ nodeVerify: null }),
+
+  qrModal: null,
+  openQrModal: (mode) => set({ qrModal: { mode } }),
+  closeQrModal: () => set({ qrModal: null }),
 }));
 
 export function usePlan(): Plan {
