@@ -27,4 +27,8 @@ export interface FeeEstimates {
   slow: number;
   normal: number;
   fast: number;
+  slowBlocks?: number;
+  normalBlocks?: number;
+  fastBlocks?: number;
+  source?: "rpc" | "esplora" | "fallback";
 }

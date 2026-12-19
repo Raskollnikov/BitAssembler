@@ -233,7 +233,15 @@ export class EsploraAdapter implements ChainAdapter {
       const e = await this.json<EsploraFeeEstimates>("/fee-estimates");
       const pick = (target: string, fallback: number): number =>
         Math.max(1, Math.ceil(e[target] ?? fallback));
-      return { slow: pick("6", 1), normal: pick("3", 2), fast: pick("1", 3) };
+      return {
+        slow: pick("6", 1),
+        normal: pick("3", 2),
+        fast: pick("1", 3),
+        slowBlocks: 6,
+        normalBlocks: 3,
+        fastBlocks: 1,
+        source: "esplora",
+      };
     } catch {}
     try {
       const f = await this.json<RecommendedFees>("/v1/fees/recommended");
@@ -241,6 +249,10 @@ export class EsploraAdapter implements ChainAdapter {
         slow: Math.max(1, Math.ceil(f.hourFee ?? f.economyFee ?? 1)),
         normal: Math.max(1, Math.ceil(f.halfHourFee ?? f.hourFee ?? 2)),
         fast: Math.max(1, Math.ceil(f.fastestFee ?? f.halfHourFee ?? 3)),
+        slowBlocks: 6,
+        normalBlocks: 3,
+        fastBlocks: 1,
+        source: "esplora",
       };
     } catch {}
     try {
@@ -249,6 +261,10 @@ export class EsploraAdapter implements ChainAdapter {
         slow: Math.max(1, Math.ceil(f.hourFee ?? f.economyFee ?? 1)),
         normal: Math.max(1, Math.ceil(f.halfHourFee ?? f.hourFee ?? 2)),
         fast: Math.max(1, Math.ceil(f.fastestFee ?? f.halfHourFee ?? 3)),
+        slowBlocks: 6,
+        normalBlocks: 3,
+        fastBlocks: 1,
+        source: "esplora",
       };
     } catch (e) {
       throw new Error(

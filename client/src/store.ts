@@ -403,6 +403,33 @@ export function effectiveChangeAddress(s: AppState): string | null {
   return s.changeOverride.trim() || largestSelectedGroupAddress(s);
 }
 
+export function expectedConfirmationBlocks(s: AppState): number | null {
+  const f = s.feeEstimates;
+  if (!f || f.source === "fallback") return null;
+  const tiers = [
+    { blocks: f.fastBlocks, rate: f.fast },
+    { blocks: f.normalBlocks, rate: f.normal },
+    { blocks: f.slowBlocks, rate: f.slow },
+  ].filter(
+    (t): t is { blocks: number; rate: number } => t.blocks !== undefined,
+  );
+  if (tiers.length === 0) return null;
+  const highestRate = Math.max(...tiers.map((t) => t.rate));
+  if (s.satPerVb >= highestRate) {
+    return tiers.find((t) => t.rate === highestRate)?.blocks ?? null;
+  }
+  let best = tiers[0];
+  let bestDiff = Math.abs(s.satPerVb - best.rate);
+  for (const t of tiers.slice(1)) {
+    const d = Math.abs(s.satPerVb - t.rate);
+    if (d < bestDiff) {
+      best = t;
+      bestDiff = d;
+    }
+  }
+  return best.blocks;
+}
+
 export function planInputFromState(s: AppState): PlanInput {
   const { inputWifs, inputMeta } = buildInputKeyMaps(s);
   return {

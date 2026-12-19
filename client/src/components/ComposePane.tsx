@@ -1,6 +1,11 @@
 import { useMemo, useRef } from "react";
 import { Upload, Trash2, Hash, FileText } from "lucide-react";
-import { useApp, usePlan, largestSelectedGroupAddress } from "../store";
+import {
+  useApp,
+  usePlan,
+  effectiveChangeAddress,
+  expectedConfirmationBlocks,
+} from "../store";
 import { parseRecipientsCsv } from "../lib/csv";
 import { btcToSats } from "../lib/plan";
 import {
@@ -8,7 +13,9 @@ import {
   OUTPUT_VBYTES,
   TX_OVERHEAD_VBYTES,
   opReturnOutputVbytes,
+  blocksToHuman,
 } from "../lib/fees";
+import type { FeeEstimates } from "../lib/types";
 import { scriptTypeFromHex } from "../lib/validation";
 
 const copy = (text: string) => navigator.clipboard?.writeText(text);
@@ -26,11 +33,24 @@ export function ComposePane() {
   const plan = usePlan();
   const csvInput = useRef<HTMLInputElement>(null);
   const fileHashInput = useRef<HTMLInputElement>(null);
-  const est = s.feeEstimates ?? { slow: 1, normal: 2, fast: 5 };
+
+  const est: FeeEstimates = s.feeEstimates ?? {
+    slow: 1,
+    normal: 2,
+    fast: 5,
+    source: "fallback",
+  };
+
+  const tierSub = (blocks: number | undefined): string | null => {
+    if (!blocks || est.source === "fallback") return null;
+    return `~${blocks} block${blocks === 1 ? "" : "s"} · ${blocksToHuman(blocks)}`;
+  };
+
+  const expectedBlocks = expectedConfirmationBlocks(s);
 
   const collapsed = est.normal === est.fast;
   const allEqual = est.slow === est.normal && est.normal === est.fast;
-  const feeTooHigh = s.satPerVb > est.fast * 1.5;
+  const feeTooHigh = s.satPerVb > Math.max(est.fast * 1.5, est.fast + 2);
 
   const coinHint = useMemo(() => {
     const selected = s.utxos.filter((u) => u.selected);
@@ -104,7 +124,14 @@ export function ComposePane() {
     s.setOpReturnValue(hash);
   };
 
-  const defaultChange = largestSelectedGroupAddress(s);
+  const defaultChange = effectiveChangeAddress(s);
+  const changeIsOverride = !!s.changeOverride.trim();
+
+  const renderTierSub = (blocks: number | undefined) => {
+    const sub = tierSub(blocks);
+    if (!sub) return null;
+    return <div className="text-[9px] text-slate-500">{sub}</div>;
+  };
 
   return (
     <section className="col-span-12 lg:col-span-5 min-w-0 flex flex-col gap-3 min-h-0 overflow-y-auto overflow-x-hidden">
@@ -306,6 +333,7 @@ export function ComposePane() {
               <div className="text-[10px] text-slate-400">
                 ~{est.normal} sat/vB
               </div>
+              {renderTierSub(est.normalBlocks)}
             </button>
           ) : (
             <>
@@ -317,6 +345,7 @@ export function ComposePane() {
                 <div className="text-[10px] text-slate-400">
                   ~{est.slow} sat/vB
                 </div>
+                {renderTierSub(est.slowBlocks)}
               </button>
               {collapsed ? (
                 <button
@@ -327,6 +356,7 @@ export function ComposePane() {
                   <div className="text-[10px] text-slate-400">
                     ~{est.normal} sat/vB
                   </div>
+                  {renderTierSub(est.normalBlocks ?? est.fastBlocks)}
                 </button>
               ) : (
                 <>
@@ -338,6 +368,7 @@ export function ComposePane() {
                     <div className="text-[10px] text-slate-400">
                       ~{est.normal} sat/vB
                     </div>
+                    {renderTierSub(est.normalBlocks)}
                   </button>
                   <button
                     onClick={() => s.setSatPerVb(est.fast)}
@@ -347,6 +378,7 @@ export function ComposePane() {
                     <div className="text-[10px] text-slate-400">
                       ~{est.fast} sat/vB
                     </div>
+                    {renderTierSub(est.fastBlocks)}
                   </button>
                 </>
               )}
@@ -376,6 +408,12 @@ export function ComposePane() {
             className="w-14 bg-slate-950 border border-slate-700 rounded px-1.5 py-0.5 text-xs font-mono"
           />
           sat/vB
+          {expectedBlocks !== null && (
+            <span className="ml-auto text-slate-500 whitespace-nowrap">
+              ~{expectedBlocks} block{expectedBlocks === 1 ? "" : "s"} ·{" "}
+              {blocksToHuman(expectedBlocks)}
+            </span>
+          )}
         </div>
 
         {feeTooHigh && (
@@ -386,7 +424,7 @@ export function ComposePane() {
 
         <div className="mt-2.5">
           <div className="text-[10px] text-slate-400 mb-1">
-            Change address ( optional )
+            Change address ( optional override )
           </div>
           <input
             id="change-override"
@@ -395,15 +433,18 @@ export function ComposePane() {
             onChange={(e) => s.setChangeOverride(e.target.value)}
             placeholder={
               defaultChange
-                ? `default: ${defaultChange}`
+                ? `auto: ${defaultChange}`
                 : "bc1q... ( required if change >= dust )"
             }
             className="w-full bg-slate-950 border border-slate-700 rounded-md px-2 py-1.5 text-xs font-mono"
+            spellCheck={false}
+            autoCapitalize="off"
+            autoCorrect="off"
           />
           <div className="mt-1 text-[10px] text-slate-500">
-            Default: largest selected input group
-            {defaultChange ? ` ( ${defaultChange.slice(0, 10)}… )` : " none"}.
-            Custom change is flagged amber in Review.
+            {changeIsOverride
+              ? "Manual override - change goes to the address above."
+              : `Auto: change goes to the largest selected input group's address${defaultChange ? ` (${defaultChange.slice(0, 10)}…)` : " - none"}.`}
           </div>
         </div>
 

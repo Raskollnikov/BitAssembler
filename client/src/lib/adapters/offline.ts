@@ -27,7 +27,15 @@ export class OfflineAdapter implements ChainAdapter {
   }
 
   async estimateFees(): Promise<FeeEstimates> {
-    return { slow: 1, normal: 2, fast: 5 };
+    return {
+      slow: 1,
+      normal: 2,
+      fast: 5,
+      slowBlocks: 6,
+      normalBlocks: 3,
+      fastBlocks: 1,
+      source: "fallback",
+    };
   }
 
   async testAccept(): Promise<{ allowed: boolean; reason?: string }> {

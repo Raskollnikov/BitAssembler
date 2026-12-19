@@ -34,3 +34,15 @@ export function opReturnOutputVbytes(dataBytes: number): number {
 export function feeForVsize(vsize: number, satPerVb: number): number {
   return Math.ceil(vsize * satPerVb);
 }
+
+export function blocksToHuman(blocks: number): string {
+  if (!Number.isFinite(blocks) || blocks <= 0) return "now";
+  const min = blocks * 10;
+  if (min < 60) return `~${min} min`;
+  if (min < 60 * 24) {
+    const hrs = Math.round(min / 60);
+    return `~${hrs} h`;
+  }
+  const days = Math.round(min / (60 * 24));
+  return `~${days} day${days === 1 ? "" : "s"}`;
+}

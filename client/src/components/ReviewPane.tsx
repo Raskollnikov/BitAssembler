@@ -1,12 +1,15 @@
 import { useMemo, useState } from "react";
 import { Copy, Download, ExternalLink, QrCode } from "lucide-react";
-import { useApp, usePlan, buildInputKeyMaps } from "../store";
+import { useApp, usePlan, buildInputKeyMaps, expectedConfirmationBlocks } from "../store";
+
 import { FlowDiagram } from "./FlowDiagram";
 import { buildUnsignedPsbtSync } from "../lib/builder";
 import type { Network } from "../lib/types";
 import { NodeVerifySection } from "./NodeVerifySection";
 import { InspectorPanel } from "./InspectorPanel";
 
+
+import { blocksToHuman } from "../lib/fees";
 import { PsbtQrModal } from "./PsbtQrModal";
 
 const satsToBtc = (s: number) => (s / 1e8).toFixed(8);
@@ -250,11 +253,23 @@ export function ReviewPane() {
               </div>
             )}
 
-            <div className="bg-slate-900/50 border border-slate-800 rounded p-2 text-[10px] text-slate-400">
-              Fee {plan.feeSats.toLocaleString()} sats (
-              {plan.effectiveSatPerVb.toFixed(2)} eff sat/vB) · Size ~
-              {Math.ceil(plan.vsize)} vB
-            </div>
+            {(() => {
+              const blocks = expectedConfirmationBlocks(s);
+              return (
+                <div className="bg-slate-900/50 border border-slate-800 rounded p-2 text-[10px] text-slate-400">
+                  Fee {plan.feeSats.toLocaleString()} sats (
+                  {plan.effectiveSatPerVb.toFixed(2)} eff sat/vB) · Size ~
+                  {Math.ceil(plan.vsize)} vB
+                  {blocks !== null && (
+                    <>
+                      {" "}
+                      · ~{blocks} block{blocks === 1 ? "" : "s"} (
+                      {blocksToHuman(blocks)})
+                    </>
+                  )}
+                </div>
+              );
+            })()}
 
             <div className="bg-amber-950/30 border border-amber-800/40 rounded p-2 text-[10px] text-amber-300 flex gap-2">
               <div>

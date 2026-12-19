@@ -159,22 +159,41 @@ export class RpcAdapter implements ChainAdapter {
   async estimateFees(): Promise<FeeEstimates> {
     await this.call("getblockchaininfo");
 
-    const est = async (blocks: number, fallback: number) => {
+    const est = async (
+      targetBlocks: number,
+      fallback: number,
+    ): Promise<{ rate: number; blocks: number }> => {
       try {
-        const r = await this.call("estimatesmartfee", [blocks]);
+        const r = await this.call("estimatesmartfee", [targetBlocks]);
         const btcPerKvB = r?.feerate;
-        if (!btcPerKvB) return fallback;
-        return Math.max(1, Math.ceil((btcPerKvB * 1e8) / 1000));
+        const blocks =
+          typeof r?.blocks === "number" && r.blocks > 0
+            ? r.blocks
+            : targetBlocks;
+        if (!btcPerKvB) return { rate: fallback, blocks };
+        return {
+          rate: Math.max(1, Math.ceil((btcPerKvB * 1e8) / 1000)),
+          blocks,
+        };
       } catch (e) {
-        if (e instanceof RpcMethodError) return fallback;
+        if (e instanceof RpcMethodError)
+          return { rate: fallback, blocks: targetBlocks };
         throw e;
       }
     };
 
+    const slow = await est(6, 1);
+    const normal = await est(3, 2);
+    const fast = await est(1, 3);
+
     return {
-      slow: await est(6, 1),
-      normal: await est(3, 2),
-      fast: await est(1, 3),
+      slow: slow.rate,
+      normal: normal.rate,
+      fast: fast.rate,
+      slowBlocks: slow.blocks,
+      normalBlocks: normal.blocks,
+      fastBlocks: fast.blocks,
+      source: "rpc",
     };
   }
 
