@@ -42,7 +42,9 @@ export function inspectPsbt(base64: string): InspectedPsbt {
 
   const globalEntries: PsbtEntry[] = [];
 
-  const unsignedTx: bitcoin.Transaction = g.unsignedTx;
+  const unsignedTx: bitcoin.Transaction = bitcoin.Transaction.fromBuffer(
+    (g.unsignedTx as any).toBuffer(),
+  );
   const txid = unsignedTx.getId();
   globalEntries.push({
     key: "unsigned_tx",
