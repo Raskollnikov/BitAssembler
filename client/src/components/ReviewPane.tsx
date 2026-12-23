@@ -1,13 +1,17 @@
 import { useMemo, useState } from "react";
 import { Copy, Download, ExternalLink, QrCode } from "lucide-react";
-import { useApp, usePlan, buildInputKeyMaps, expectedConfirmationBlocks } from "../store";
+import {
+  useApp,
+  usePlan,
+  buildInputKeyMaps,
+  expectedConfirmationBlocks,
+} from "../store";
 
 import { FlowDiagram } from "./FlowDiagram";
 import { buildUnsignedPsbtSync } from "../lib/builder";
 import type { Network } from "../lib/types";
 import { NodeVerifySection } from "./NodeVerifySection";
 import { InspectorPanel } from "./InspectorPanel";
-
 
 import { blocksToHuman } from "../lib/fees";
 import { PsbtQrModal } from "./PsbtQrModal";
@@ -87,6 +91,12 @@ function ImportPsbtBox() {
           className="w-full border border-slate-700 bg-slate-950 hover:bg-slate-800 text-slate-200 font-medium text-xs rounded-md py-1.5 flex items-center justify-center gap-1"
         >
           <QrCode size={12} /> Scan signed PSBT QR
+        </button>
+        <button
+          onClick={() => useApp.getState().openQrModal("import-raw")}
+          className="w-full border border-slate-700 bg-slate-950 hover:bg-slate-800 text-slate-200 font-medium text-xs rounded-md py-1.5 flex items-center justify-center gap-1"
+        >
+          <QrCode size={12} /> Scan signed tx QR
         </button>
       </div>
     </div>
@@ -325,6 +335,13 @@ export function ReviewPane() {
                   >
                     <Download size={10} /> Download
                   </button>
+                  <button
+                    onClick={() => s.openQrModal("export-raw")}
+                    className="text-[10px] border border-slate-700 rounded px-2 py-1 hover:bg-slate-800 flex items-center gap-1"
+                    title="Show QR of signed raw tx for air-gapped broadcast"
+                  >
+                    <QrCode size={10} /> Show QR
+                  </button>
                 </div>
                 <pre className="bg-slate-950 border border-slate-800 rounded p-2 font-mono text-[10px] break-all whitespace-pre-wrap max-h-[240px] overflow-auto text-slate-300">
                   {s.draft.rawHex}
@@ -426,7 +443,9 @@ export function ReviewPane() {
         )}
       </div>
 
-      {s.qrModal && <PsbtQrModal psbtBase64={psbtBase64} />}
+      {s.qrModal && (
+        <PsbtQrModal psbtBase64={psbtBase64} rawHex={s.draft?.rawHex ?? null} />
+      )}
     </section>
   );
 }

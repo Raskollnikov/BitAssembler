@@ -359,9 +359,16 @@ export interface AppState {
   ) => Promise<void>;
   clearNodeVerify: () => void;
 
-  qrModal: { mode: "export" | "import" } | null;
-  openQrModal: (mode: "export" | "import") => void;
+  qrModal: { mode: "export" | "import" | "export-raw" | "import-raw" } | null;
+  openQrModal: (
+    mode: "export" | "import" | "export-raw" | "import-raw",
+  ) => void;
   closeQrModal: () => void;
+  loadExternalRawTx: (rawHex: string) => {
+    ok: boolean;
+    error?: string;
+    txid?: string;
+  };
 }
 
 export function buildInputKeyMaps(s: AppState): {
@@ -1470,6 +1477,38 @@ export const useApp = create<AppState>((set, get) => ({
   qrModal: null,
   openQrModal: (mode) => set({ qrModal: { mode } }),
   closeQrModal: () => set({ qrModal: null }),
+  loadExternalRawTx: (rawHex) => {
+    const s = get();
+    try {
+      const clean = rawHex.trim().toLowerCase().replace(/^0x/, "");
+      if (!/^[0-9a-f]+$/.test(clean) || clean.length % 2 !== 0) {
+        return { ok: false, error: "Invalid hex (must be even-length 0-9a-f)" };
+      }
+      const tx = bitcoin.Transaction.fromHex(clean);
+      const txid = tx.getId();
+      const plan = computePlan(planInputFromState(s));
+      set({
+        draft: {
+          plan,
+          psbtBase64: "",
+          rawHex: clean,
+          unsignedHex: null,
+          unsignedTxid: null,
+          txid,
+          signed: true,
+          selfCheck: null,
+          dryRun: null,
+        },
+        buildStatus: "ready",
+        buildError: null,
+        broadcastResult: null,
+        nodeVerify: null,
+      });
+      return { ok: true, txid };
+    } catch (e) {
+      return { ok: false, error: msg(e) };
+    }
+  },
 }));
 
 export function usePlan(): Plan {

@@ -15,6 +15,7 @@ const copy = (text: string) => navigator.clipboard?.writeText(text);
 
 interface Props {
   psbtBase64: string | null;
+  rawHex: string | null;
 }
 
 const FRAG_OPTIONS: Array<{ label: string; size: number; hint: string }> = [
@@ -23,21 +24,26 @@ const FRAG_OPTIONS: Array<{ label: string; size: number; hint: string }> = [
   { label: "Compact", size: 300, hint: "fewer frames, denser QRs" },
 ];
 
-export function PsbtQrModal({ psbtBase64 }: Props) {
+export function PsbtQrModal({ psbtBase64, rawHex }: Props) {
   const qrModal = useApp((s) => s.qrModal);
   const closeQrModal = useApp((s) => s.closeQrModal);
 
   if (!qrModal) return null;
 
+  const title =
+    qrModal.mode === "export"
+      ? "Export PSBT as QR"
+      : qrModal.mode === "import"
+        ? "Scan signed PSBT QR"
+        : qrModal.mode === "export-raw"
+          ? "Export signed tx as QR"
+          : "Scan signed tx QR";
+
   return (
     <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4">
       <div className="bg-[#121620] border border-slate-700 rounded-xl w-full max-w-lg p-4 text-xs max-h-[92vh] overflow-auto">
         <div className="flex items-center justify-between mb-3">
-          <div className="font-bold text-sm">
-            {qrModal.mode === "export"
-              ? "Export PSBT as QR"
-              : "Scan signed PSBT QR"}
-          </div>
+          <div className="font-bold text-sm">{title}</div>
           <button
             onClick={() => closeQrModal()}
             className="text-slate-400 hover:text-white"
@@ -47,16 +53,20 @@ export function PsbtQrModal({ psbtBase64 }: Props) {
           </button>
         </div>
 
-        {qrModal.mode === "export" ? (
+        {qrModal.mode === "export" && (
           <ExportView psbtBase64={psbtBase64} onClose={closeQrModal} />
-        ) : (
-          <ImportView onClose={closeQrModal} />
+        )}
+        {qrModal.mode === "import" && <ImportView onClose={closeQrModal} />}
+        {qrModal.mode === "export-raw" && (
+          <RawExportView rawHex={rawHex} onClose={closeQrModal} />
+        )}
+        {qrModal.mode === "import-raw" && (
+          <RawImportView onClose={closeQrModal} />
         )}
       </div>
     </div>
   );
 }
-
 
 function ExportView({
   psbtBase64,
@@ -238,7 +248,6 @@ function ExportView({
   );
 }
 
-
 function ImportView({ onClose }: { onClose: () => void }) {
   const importSignedPsbt = useApp((s) => s.importSignedPsbt);
   const buildStatus = useApp((s) => s.buildStatus);
@@ -386,8 +395,8 @@ function ImportView({ onClose }: { onClose: () => void }) {
     <div className="space-y-3">
       <div className="text-[10px] text-slate-400">
         Point the camera at the animated QR of the signed PSBT. Frames may
-        arrive in any order, keep the signer's screen visible until the
-        progress bar completes.
+        arrive in any order, keep the signer's screen visible until the progress
+        bar completes.
       </div>
 
       <div className="relative bg-black rounded-lg overflow-hidden">
@@ -465,6 +474,208 @@ function ImportView({ onClose }: { onClose: () => void }) {
         </button>
       </div>
 
+      <div className="flex justify-end">
+        <button
+          onClick={onClose}
+          className="px-2.5 py-1.5 rounded-md border border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs"
+        >
+          Close
+        </button>
+      </div>
+    </div>
+  );
+}
+
+
+function RawExportView({
+  rawHex,
+  onClose,
+}: {
+  rawHex: string | null;
+  onClose: () => void;
+}) {
+  const [qrUrl, setQrUrl] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!rawHex) return;
+    setError(null);
+    setQrUrl(null);
+    QRCode.toDataURL(rawHex, {
+      width: 340,
+      margin: 1,
+      errorCorrectionLevel: "M",
+    })
+      .then(setQrUrl)
+      .catch((e) => setError(e instanceof Error ? e.message : String(e)));
+  }, [rawHex]);
+
+  if (!rawHex) {
+    return (
+      <div className="text-[10px] text-amber-300">
+        No signed transaction hex available — sign first.
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-3">
+      <div className="text-[10px] text-slate-400">
+        Scan on an online device to broadcast. Signed raw transaction hex.
+      </div>
+      <div className="bg-white rounded-lg p-3 flex items-center justify-center min-h-[340px]">
+        {error ? (
+          <div className="text-[11px] text-red-700">{error}</div>
+        ) : qrUrl ? (
+          <img
+            src={qrUrl}
+            alt="Signed tx QR"
+            className="w-[320px] h-[320px] [image-rendering:pixelated]"
+          />
+        ) : (
+          <div className="text-[11px] text-slate-500">Generating QR…</div>
+        )}
+      </div>
+      <div className="text-[10px] text-slate-500 font-mono break-all max-h-[80px] overflow-auto">
+        {rawHex.slice(0, 200)}
+        {rawHex.length > 200 ? "…" : ""}
+      </div>
+      <div className="flex justify-end gap-2">
+        <button
+          onClick={() => navigator.clipboard?.writeText(rawHex)}
+          className="px-2.5 py-1.5 rounded-md border border-slate-700 hover:bg-slate-800 text-slate-200 text-xs flex items-center gap-1"
+        >
+          <Copy size={12} /> Copy hex
+        </button>
+        <button
+          onClick={onClose}
+          className="px-2.5 py-1.5 rounded-md border border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs"
+        >
+          Close
+        </button>
+      </div>
+    </div>
+  );
+}
+
+
+function RawImportView({ onClose }: { onClose: () => void }) {
+  const loadExternalRawTx = useApp((s) => s.loadExternalRawTx);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const controlsRef = useRef<IScannerControls | null>(null);
+  const [manual, setManual] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [status, setStatus] = useState<"scanning" | "done">("scanning");
+  const [resultTxid, setResultTxid] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const reader = new BrowserQRCodeReader();
+        const videoEl = videoRef.current;
+        if (!videoEl) return;
+        const controls = await reader.decodeFromVideoDevice(
+          undefined,
+          videoEl,
+          (result) => {
+            if (cancelled || !result) return;
+            const text = result.getText().trim();
+            if (!text) return;
+            const res = loadExternalRawTx(text);
+            if (res.ok) {
+              setResultTxid(res.txid ?? null);
+              setStatus("done");
+              controls.stop();
+            } else {
+              setError(res.error ?? "Invalid transaction QR");
+            }
+          },
+        );
+        if (cancelled) {
+          controls.stop();
+          return;
+        }
+        controlsRef.current = controls;
+      } catch (e) {
+        if (!cancelled) setError(e instanceof Error ? e.message : String(e));
+      }
+    })();
+    return () => {
+      cancelled = true;
+      controlsRef.current?.stop();
+      controlsRef.current = null;
+    };
+  }, [loadExternalRawTx]);
+
+  if (status === "done") {
+    return (
+      <div className="space-y-3">
+        <div className="p-3 rounded border text-[11px] bg-emerald-950/40 border-emerald-800/50 text-emerald-300">
+          Signed tx loaded
+          {resultTxid ? ` (txid ${resultTxid.slice(0, 12)}…)` : ""}. You can now
+          click Broadcast if the backend is connected.
+        </div>
+        <div className="flex justify-end">
+          <button
+            onClick={onClose}
+            className="px-3 py-1.5 rounded-md bg-orange-500 text-black font-bold text-xs hover:bg-orange-400"
+          >
+            Close
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-3">
+      <div className="text-[10px] text-slate-400">
+        Scan the signed raw transaction QR on an online device to broadcast.
+      </div>
+      <div className="relative bg-black rounded-lg overflow-hidden">
+        <video
+          ref={videoRef}
+          className="w-full h-[280px] object-cover"
+          muted
+          playsInline
+        />
+      </div>
+      {error && (
+        <div className="bg-amber-950/30 border border-amber-800/40 rounded p-2 text-[10px] text-amber-300">
+          {error}
+        </div>
+      )}
+      <div className="border-t border-slate-800 pt-3">
+        <div className="text-[10px] text-slate-500 mb-1">
+          Or paste signed raw tx hex
+        </div>
+        <textarea
+          id="qr-raw-manual"
+          name="qr-raw-manual"
+          value={manual}
+          onChange={(e) => setManual(e.target.value)}
+          rows={3}
+          placeholder="0200000001..."
+          spellCheck={false}
+          className="w-full bg-slate-950 border border-slate-700 rounded-md p-2 text-[10px] font-mono"
+        />
+        <button
+          onClick={() => {
+            const res = loadExternalRawTx(manual);
+            if (res.ok) {
+              setResultTxid(res.txid ?? null);
+              setStatus("done");
+            } else {
+              setError(res.error ?? "Invalid raw tx hex");
+            }
+          }}
+          disabled={!manual.trim()}
+          className="mt-1.5 w-full border border-slate-700 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-100 font-medium text-xs rounded-md py-1.5"
+        >
+          Load signed tx
+        </button>
+      </div>
       <div className="flex justify-end">
         <button
           onClick={onClose}
