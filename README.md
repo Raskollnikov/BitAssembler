@@ -8,6 +8,8 @@ I built this as part of my bitcoin developer journey ( https://github.com/Raskol
 
 It is not a wallet. It doesn't store keys or seeds, and it isn't a node.
 
+![BitAssembler workbench](/client/docs/screenshots/1.png)
+
 ---
 
 ## What it does
@@ -85,7 +87,25 @@ Keys live in memory only. They are wiped after signing, after an idle timeout, o
 
 There's also a plain QR of the final raw transaction, for carrying it to an online device. Scan it there, then broadcast.
 
-I've opened the unsigned PSBT in Sparrow and it loads fine. I have **not** tested the full round trip with Keystone, Passport, BitBox or a Coldcard yet. The QR format is the standard one so it should work, but "should" isn't "tested".
+### Signet round-trip ( tested with Sparrow )
+
+End-to-end PSBT flow on Signet:
+
+1. Build transaction in BitAssembler ( 6-input consolidation, OP_RETURN, sub-dust change folded into fee )
+2. Export unsigned PSBT ( `.psbt` file or BC-UR QR )
+3. Open in Sparrow -> sign
+4. Return signed PSBT / finalized tx to BitAssembler ( file, base64, or `UR:BYTES` QR )
+5. `SELF-CHECK OK` -> **Broadcast**
+6. Confirmed on Signet
+
+|                                                         |                                                                |
+| ------------------------------------------------------- | -------------------------------------------------------------- |
+| ![PSBT export](docs/screenshots/02-raw-hex-psbt.png)    | ![Sparrow signed](docs/screenshots/03-sparrow-signed.png)      |
+| ![Broadcast](docs/screenshots/04-broadcast-confirm.png) | ![Signet confirmed](docs/screenshots/05-mempool-confirmed.png) |
+
+Test transaction: [`8e81560ea4148e815de5da63b7069debd767f92a92da0783ff2465d3ee347214`](https://mempool.space/signet/tx/8e81560ea4148e815de5da63b7069debd767f92a92da0783ff2465d3ee347214)
+
+Keystone, Passport, BitBox and Coldcard not yet tested
 
 ### Check it on your own node
 
@@ -189,8 +209,6 @@ sha256sum dist/assets/index-*.js     # compare with the hash in the release note
 ---
 
 ## Testing
-
-[![Tests](https://github.com/Raskollnikov/BitAssembler/actions/workflows/test.yml/badge.svg)](https://github.com/Raskollnikov/BitAssembler/actions/workflows/test.yml)
 
 Vitest, focused on safety-critical transaction logic:
 
