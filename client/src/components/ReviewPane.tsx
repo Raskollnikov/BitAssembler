@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, useRef } from "react";
 import { Copy, Download, ExternalLink, QrCode } from "lucide-react";
 import {
   useApp,
@@ -60,6 +60,43 @@ function download(name: string, text: string) {
 function ImportPsbtBox() {
   const importSignedPsbt = useApp((s) => s.importSignedPsbt);
   const [val, setVal] = useState("");
+  const fileRef = useRef<HTMLInputElement | null>(null);
+
+  const handlePsbtFile = async (file: File) => {
+    const buf = new Uint8Array(await file.arrayBuffer());
+    const asText = new TextDecoder().decode(buf).trim();
+
+    let b64: string | null = null;
+
+    if (/^cHNidP8[A-Za-z0-9+/=\s]*$/.test(asText)) {
+      b64 = asText.replace(/\s+/g, "");
+    } else if (
+      /^[0-9a-fA-F\s]+$/.test(asText) &&
+      asText.replace(/\s+/g, "").length >= 8
+    ) {
+      const hex = asText.replace(/\s+/g, "");
+      if (hex.length % 2 === 0) {
+        b64 = btoa(
+          hex
+            .match(/.{1,2}/g)!
+            .map((b) => String.fromCharCode(parseInt(b, 16)))
+            .join(""),
+        );
+      }
+    } else {
+      let bin = "";
+      for (const b of buf) bin += String.fromCharCode(b);
+      b64 = btoa(bin);
+    }
+
+    if (!b64) {
+      alert(
+        "Could not parse .psbt file — expected binary PSBT, base64 or hex.",
+      );
+      return;
+    }
+    await importSignedPsbt(b64);
+  };
 
   return (
     <div className="pt-2 border-t border-slate-800">
@@ -84,6 +121,22 @@ function ImportPsbtBox() {
           className="w-full border border-slate-700 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-100 font-medium text-xs rounded-md py-1.5"
         >
           Finalize & Load Signed PSBT
+        </button>
+
+        <input
+          ref={fileRef}
+          type="file"
+          accept=".psbt,.txt,.base64"
+          className="hidden"
+          onChange={(e) =>
+            e.target.files?.[0] && handlePsbtFile(e.target.files[0])
+          }
+        />
+        <button
+          onClick={() => fileRef.current?.click()}
+          className="w-full border border-slate-700 bg-slate-950 hover:bg-slate-800 text-slate-200 font-medium text-xs rounded-md py-1.5 flex items-center justify-center gap-1"
+        >
+          load signed PSBT (.psbt)
         </button>
 
         <button

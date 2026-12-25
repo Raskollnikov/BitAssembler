@@ -6,6 +6,8 @@ import type { IScannerControls } from "@zxing/browser";
 import { useApp } from "../store";
 import {
   psbtToUrFrames,
+  psbtToRawHex,
+  txFileToHex,
   PsbtUrCollector,
   frameCountFromUr,
 } from "../lib/psbtQr";
@@ -250,6 +252,7 @@ function ExportView({
 
 function ImportView({ onClose }: { onClose: () => void }) {
   const importSignedPsbt = useApp((s) => s.importSignedPsbt);
+  const loadExternalRawTx = useApp((s) => s.loadExternalRawTx);
   const buildStatus = useApp((s) => s.buildStatus);
   const buildError = useApp((s) => s.buildError);
 
@@ -316,11 +319,23 @@ function ImportView({ onClose }: { onClose: () => void }) {
   }, [status, resetting]);
 
   const handleScannedFrame = (text: string) => {
+    const trimmed = text.trim();
+
+    if (/^cHNidP8/i.test(trimmed)) {
+      setStatus("importing");
+      controlsRef.current?.stop();
+      (async () => {
+        await importSignedPsbt(trimmed);
+        setStatus("done");
+      })();
+      return;
+    }
+
     const collector = collectorRef.current;
-    const total = frameCountFromUr(text);
+    const total = frameCountFromUr(trimmed);
     if (total !== null) setExpectedFrames(total);
 
-    const res = collector.addFrame(text);
+    const res = collector.addFrame(trimmed);
     setProgress(res.progress);
 
     if (res.error && !res.done) {
@@ -333,6 +348,11 @@ function ImportView({ onClose }: { onClose: () => void }) {
           await importSignedPsbt(res.psbtBase64!);
           setStatus("done");
         })();
+      } else if (res.rawHex) {
+        controlsRef.current?.stop();
+        const loaded = loadExternalRawTx(res.rawHex);
+        if (loaded.ok) onClose();
+        else setScanError(loaded.error ?? "Invalid transaction");
       } else {
         setScanError(res.error || "UR decode failed");
       }
@@ -486,7 +506,6 @@ function ImportView({ onClose }: { onClose: () => void }) {
   );
 }
 
-
 function RawExportView({
   rawHex,
   onClose,
@@ -558,7 +577,6 @@ function RawExportView({
   );
 }
 
-
 function RawImportView({ onClose }: { onClose: () => void }) {
   const loadExternalRawTx = useApp((s) => s.loadExternalRawTx);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -567,9 +585,26 @@ function RawImportView({ onClose }: { onClose: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<"scanning" | "done">("scanning");
   const [resultTxid, setResultTxid] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement | null>(null);
+
+  const handleTxFile = async (file: File) => {
+    const hex = txFileToHex(new Uint8Array(await file.arrayBuffer()));
+    if (!hex) {
+      setError("PSBT is not fully signed");
+      return;
+    }
+    const res = loadExternalRawTx(hex);
+    if (res.ok) {
+      setResultTxid(res.txid ?? null);
+      setStatus("done");
+    } else {
+      setError(res.error ?? "Invalid transaction file");
+    }
+  };
 
   useEffect(() => {
     let cancelled = false;
+    const collector = new PsbtUrCollector();
     (async () => {
       try {
         const reader = new BrowserQRCodeReader();
@@ -580,8 +615,19 @@ function RawImportView({ onClose }: { onClose: () => void }) {
           videoEl,
           (result) => {
             if (cancelled || !result) return;
-            const text = result.getText().trim();
+            let text = result.getText().trim();
             if (!text) return;
+            if (/^ur:/i.test(text)) {
+              const ur = collector.addFrame(text);
+              if (!ur.done) return;
+              const hex =
+                ur.rawHex ?? (ur.psbtBase64 && psbtToRawHex(ur.psbtBase64));
+              if (!hex) {
+                setError(ur.error ?? "PSBT in QR is not fully signed");
+                return;
+              }
+              text = hex;
+            }
             const res = loadExternalRawTx(text);
             if (res.ok) {
               setResultTxid(res.txid ?? null);
@@ -674,6 +720,23 @@ function RawImportView({ onClose }: { onClose: () => void }) {
           className="mt-1.5 w-full border border-slate-700 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-100 font-medium text-xs rounded-md py-1.5"
         >
           Load signed tx
+        </button>
+        <input
+          ref={fileRef}
+          type="file"
+          className="hidden"
+          accept=".tx,.txn,.hex,.txt,.bin,.psbt"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            e.target.value = "";
+            if (file) handleTxFile(file);
+          }}
+        />
+        <button
+          onClick={() => fileRef.current?.click()}
+          className="mt-1.5 w-full border border-slate-700 bg-slate-950 hover:bg-slate-800 text-slate-200 font-medium text-xs rounded-md py-1.5"
+        >
+          Load signed tx file
         </button>
       </div>
       <div className="flex justify-end">
