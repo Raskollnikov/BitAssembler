@@ -98,14 +98,16 @@ End-to-end PSBT flow on Signet:
 5. `SELF-CHECK OK` -> **Broadcast**
 6. Confirmed on Signet
 
-|                                                         |                                                                |
-| ------------------------------------------------------- | -------------------------------------------------------------- |
-| ![PSBT export](docs/screenshots/02-raw-hex-psbt.png)    | ![Sparrow signed](docs/screenshots/03-sparrow-signed.png)      |
-| ![Broadcast](docs/screenshots/04-broadcast-confirm.png) | ![Signet confirmed](docs/screenshots/05-mempool-confirmed.png) |
+|                                                |                                                      |
+| ---------------------------------------------- | ---------------------------------------------------- |
+| ![PSBT export](/client/docs/screenshots/4.png) | ![Sparrow signed](/client/docs/screenshots/8.png)    |
+| ![Broadcast](/client/docs/screenshots/10.png)  | ![Signet confirmed](/client/docs/screenshots/13.png) |
 
 Test transaction: [`8e81560ea4148e815de5da63b7069debd767f92a92da0783ff2465d3ee347214`](https://mempool.space/signet/tx/8e81560ea4148e815de5da63b7069debd767f92a92da0783ff2465d3ee347214)
 
 Keystone, Passport, BitBox and Coldcard not yet tested
+
+[all images](/client/docs/screenshots/)
 
 ### Check it on your own node
 
