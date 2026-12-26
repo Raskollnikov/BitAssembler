@@ -7,7 +7,9 @@ import {
   Lock,
   Send,
 } from "lucide-react";
+import * as bitcoin from "bitcoinjs-lib";
 import { useApp, usePlan } from "../store";
+import { toBitcoinNetwork } from "../lib/validation";
 
 const short = (s: string, n = 8) =>
   s.length > n * 2 ? `${s.slice(0, n)}…${s.slice(-4)}` : s;
@@ -18,6 +20,7 @@ export function ActionBar() {
   const s = useApp();
   const [confirming, setConfirming] = useState(false);
   const [netOk, setNetOk] = useState(false);
+  const [unverifiedOk, setUnverifiedOk] = useState(false);
   const plan = usePlan();
   const selected = s.utxos.filter((u) => u.selected);
 
@@ -40,21 +43,37 @@ export function ActionBar() {
     !(s.draft?.dryRun && !s.draft.dryRun.allowed) &&
     !s.broadcastResult?.txid &&
     s.connectionStatus === "connected";
-  const recipients = plan.outputs.filter((o) => o.kind === "recipient");
+  const verified = !!s.draft?.selfCheck?.ok;
+  const outputs = s.draft?.rawHex
+    ? bitcoin.Transaction.fromHex(s.draft.rawHex).outs.map((o) => {
+        let address = "OP_RETURN / non-address script";
+        try {
+          address = bitcoin.address.fromOutputScript(
+            o.script,
+            toBitcoinNetwork(s.network),
+          );
+        } catch {
+          //
+        }
+        return { address, valueSats: Number(o.value) };
+      })
+    : [];
   const closeConfirm = () => {
     setConfirming(false);
     setNetOk(false);
+    setUnverifiedOk(false);
   };
 
-  const blockingReason =
-    plan.errors[0] ??
-    (selected.length === 0
-      ? "Select at least one UTXO"
-      : !allKeyed && !isSigned
-        ? "Enter a WIF for every selected UTXO group to sign, or export PSBT"
-        : s.offlineMode && isSigned
-          ? "Offline mode, export the signed tx hex and broadcast on a networked device"
-          : null);
+  const blockingReason = isSigned
+    ? s.offlineMode
+      ? "Offline mode, export the signed tx hex and broadcast on a networked device"
+      : null
+    : (plan.errors[0] ??
+      (selected.length === 0
+        ? "Select at least one UTXO"
+        : !allKeyed
+          ? "Enter a WIF for every selected UTXO group to sign, or export PSBT"
+          : null));
 
   return (
     <>
@@ -125,7 +144,7 @@ export function ActionBar() {
               <span className="text-slate-200 font-mono">{s.network}</span>
             </div>
             <ul className="space-y-1 font-mono bg-slate-950 p-2 rounded border border-slate-800">
-              {recipients.map((o, i) => (
+              {outputs.map((o, i) => (
                 <li key={i} className="flex justify-between gap-2">
                   <span className="truncate text-slate-300">{o.address}</span>
                   <span className="text-slate-100 shrink-0">
@@ -135,9 +154,24 @@ export function ActionBar() {
               ))}
             </ul>
             <div className="font-mono text-slate-300">
-              Fee {plan.feeSats.toLocaleString()} sats · txid{" "}
-              {short(s.draft?.txid ?? "", 12)}
+              Fee{" "}
+              {verified
+                ? `${s.draft!.selfCheck!.actualFeeSats.toLocaleString()} sats`
+                : "unknown"}{" "}
+              · txid {short(s.draft?.txid ?? "", 12)}
             </div>
+            {!verified && (
+              <label className="flex items-start gap-2 text-amber-300">
+                <input
+                  type="checkbox"
+                  checked={unverifiedOk}
+                  onChange={(e) => setUnverifiedOk(e.target.checked)}
+                />
+                <span>
+                  Not verified against a plan. I checked every output above.
+                </span>
+              </label>
+            )}
             {!s.networkVerified && (
               <label className="flex items-start gap-2 text-amber-300">
                 <input
@@ -159,7 +193,9 @@ export function ActionBar() {
                 Cancel
               </button>
               <button
-                disabled={!s.networkVerified && !netOk}
+                disabled={
+                  (!s.networkVerified && !netOk) || (!verified && !unverifiedOk)
+                }
                 onClick={() => {
                   closeConfirm();
                   s.broadcast();

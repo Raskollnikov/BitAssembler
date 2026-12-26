@@ -18,7 +18,6 @@ import {
 import type { PlanInput, Plan } from "./lib/plan";
 import {
   clearWifCache,
-  toBitcoinNetwork,
   scriptTypeFromHex,
   isValidAddress,
   toOutputScriptHex,
@@ -32,6 +31,7 @@ import { OfflineAdapter } from "./lib/adapters/offline";
 import type { PrivacyLevel } from "./lib/types";
 import { matchKeyMaterialToScript, resolveKeyMaterial } from "./lib/keyring";
 import { selfCheckTx } from "./lib/selfcheck";
+import { parseSigned } from "./lib/parseSigned";
 import type { SelfCheckResult } from "./lib/selfcheck";
 
 type FetchMode = "address" | "txid";
@@ -335,7 +335,9 @@ export interface AppState {
   prepare: (opts: { sign: boolean }) => Promise<void>;
   broadcast: () => Promise<void>;
   broadcastResult: { txid?: string; error?: string } | null;
-  importSignedPsbt: (b64: string) => Promise<void>;
+  importSigned: (
+    input: Uint8Array | string,
+  ) => Promise<{ ok: boolean; error?: string }>;
   reset: () => void;
 
   prevTxHexCache: Map<string, string>;
@@ -359,16 +361,11 @@ export interface AppState {
   ) => Promise<void>;
   clearNodeVerify: () => void;
 
-  qrModal: { mode: "export" | "import" | "export-raw" | "import-raw" } | null;
+  qrModal: { mode: "export" | "import" | "export-raw" } | null;
   openQrModal: (
-    mode: "export" | "import" | "export-raw" | "import-raw",
+    mode: "export" | "import" | "export-raw",
   ) => void;
   closeQrModal: () => void;
-  loadExternalRawTx: (rawHex: string) => {
-    ok: boolean;
-    error?: string;
-    txid?: string;
-  };
 }
 
 export function buildInputKeyMaps(s: AppState): {
@@ -1326,75 +1323,54 @@ export const useApp = create<AppState>((set, get) => ({
       set({ broadcastResult: { error: msg(e) } });
     }
   },
-  importSignedPsbt: async (b64) => {
+  importSigned: async (input) => {
     const s = get();
-    set({ nodeVerify: null });
+    set({ draft: null, nodeVerify: null, broadcastResult: null });
     try {
-      const psbt = bitcoin.Psbt.fromBase64(b64.trim(), {
-        network: toBitcoinNetwork(s.network),
-      });
+      const { rawHex, psbtBase64 } = parseSigned(input);
       const selected = s.utxos.filter((u) => u.selected);
       const plan = computePlan(planInputFromState(s));
-      if (plan.errors.length) {
-        throw new Error(
-          "Fix current form errors before importing: " + plan.errors[0],
-        );
-      }
-
-      for (let i = 0; i < psbt.data.inputs.length; i++) {
-        const inp = psbt.data.inputs[i];
-        if (!inp.finalScriptSig && !inp.finalScriptWitness) {
-          try {
-            psbt.finalizeInput(i);
-          } catch (e) {
-            throw new Error(`Input ${i} not signed/finalizable: ${msg(e)}`);
-          }
+      let selfCheck: SelfCheckResult | null = null;
+      if (selected.length && !plan.errors.length) {
+        selfCheck = selfCheckTx({
+          rawHex,
+          plan,
+          selectedUtxos: selected,
+          network: s.network,
+          satPerVb: s.satPerVb,
+          rbf: s.rbf,
+          unsigned: false,
+        });
+        if (!selfCheck.ok) {
+          throw new Error(
+            "Signed tx doesn't match your plan: " + selfCheck.errors.join("; "),
+          );
         }
       }
-
-      const tx = psbt.extractTransaction();
-      const rawHex = tx.toHex();
-
-      const sc: SelfCheckResult = selfCheckTx({
-        rawHex,
-        plan,
-        selectedUtxos: selected,
-        network: s.network,
-        satPerVb: s.satPerVb,
-        rbf: s.rbf,
-        unsigned: false,
-      });
-      if (!sc.ok) {
-        throw new Error(
-          "Imported tx doesn't match your plan: " + sc.errors.join("; "),
-        );
-      }
-
       const adapter = getAdapter(s);
       const dryRun = adapter.supportsDryRun
         ? await adapter.testAccept(rawHex)
         : null;
-
       set({
         draft: {
           plan,
-          psbtBase64: b64.trim(),
+          psbtBase64,
           rawHex,
           unsignedHex: null,
           unsignedTxid: null,
-          txid: tx.getId(),
+          txid: bitcoin.Transaction.fromHex(rawHex).getId(),
           signed: true,
-          selfCheck: sc,
+          selfCheck,
           dryRun,
         },
         buildStatus: "ready",
         buildError: null,
       });
+      return { ok: true };
     } catch (e) {
-      set({
-        buildStatus: "error",
-        buildError: "PSBT import failed: " + msg(e),
-      });
+      const error = "Import failed: " + msg(e);
+      set({ buildStatus: "error", buildError: error });
+      return { ok: false, error };
     }
   },
   reset: () => {
@@ -1477,38 +1453,6 @@ export const useApp = create<AppState>((set, get) => ({
   qrModal: null,
   openQrModal: (mode) => set({ qrModal: { mode } }),
   closeQrModal: () => set({ qrModal: null }),
-  loadExternalRawTx: (rawHex) => {
-    const s = get();
-    try {
-      const clean = rawHex.trim().toLowerCase().replace(/^0x/, "");
-      if (!/^[0-9a-f]+$/.test(clean) || clean.length % 2 !== 0) {
-        return { ok: false, error: "Invalid hex (must be even-length 0-9a-f)" };
-      }
-      const tx = bitcoin.Transaction.fromHex(clean);
-      const txid = tx.getId();
-      const plan = computePlan(planInputFromState(s));
-      set({
-        draft: {
-          plan,
-          psbtBase64: "",
-          rawHex: clean,
-          unsignedHex: null,
-          unsignedTxid: null,
-          txid,
-          signed: true,
-          selfCheck: null,
-          dryRun: null,
-        },
-        buildStatus: "ready",
-        buildError: null,
-        broadcastResult: null,
-        nodeVerify: null,
-      });
-      return { ok: true, txid };
-    } catch (e) {
-      return { ok: false, error: msg(e) };
-    }
-  },
 }));
 
 export function usePlan(): Plan {

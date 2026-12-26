@@ -1,4 +1,4 @@
-import { useMemo, useState, useRef } from "react";
+import { useMemo, useRef } from "react";
 import { Copy, Download, ExternalLink, QrCode } from "lucide-react";
 import {
   useApp,
@@ -57,101 +57,43 @@ function download(name: string, text: string) {
   URL.revokeObjectURL(a.href);
 }
 
-function ImportPsbtBox() {
-  const importSignedPsbt = useApp((s) => s.importSignedPsbt);
-  const [val, setVal] = useState("");
+function ImportSignedBox() {
+  const importSigned = useApp((s) => s.importSigned);
+  const buildError = useApp((s) => s.buildError);
   const fileRef = useRef<HTMLInputElement | null>(null);
-
-  const handlePsbtFile = async (file: File) => {
-    const buf = new Uint8Array(await file.arrayBuffer());
-    const asText = new TextDecoder().decode(buf).trim();
-
-    let b64: string | null = null;
-
-    if (/^cHNidP8[A-Za-z0-9+/=\s]*$/.test(asText)) {
-      b64 = asText.replace(/\s+/g, "");
-    } else if (
-      /^[0-9a-fA-F\s]+$/.test(asText) &&
-      asText.replace(/\s+/g, "").length >= 8
-    ) {
-      const hex = asText.replace(/\s+/g, "");
-      if (hex.length % 2 === 0) {
-        b64 = btoa(
-          hex
-            .match(/.{1,2}/g)!
-            .map((b) => String.fromCharCode(parseInt(b, 16)))
-            .join(""),
-        );
-      }
-    } else {
-      let bin = "";
-      for (const b of buf) bin += String.fromCharCode(b);
-      b64 = btoa(bin);
-    }
-
-    if (!b64) {
-      alert(
-        "Could not parse .psbt file — expected binary PSBT, base64 or hex.",
-      );
-      return;
-    }
-    await importSignedPsbt(b64);
-  };
+  const button =
+    "w-full border border-slate-700 bg-slate-950 hover:bg-slate-800 text-slate-200 font-medium text-xs rounded-md py-1.5 flex items-center justify-center gap-1";
 
   return (
-    <div className="pt-2 border-t border-slate-800">
-      <div className="text-slate-400 text-[10px] mb-1">
-        Import signed PSBT (base64)
+    <div className="pt-2 border-t border-slate-800 flex flex-col gap-1.5">
+      <div className="text-slate-400 text-[10px]">
+        Import signed transaction
       </div>
-
-      <textarea
-        id="import-psbt"
-        name="import-psbt"
-        value={val}
-        onChange={(e) => setVal(e.target.value)}
-        rows={3}
-        placeholder="cHNidP8... (paste signed PSBT base64)"
-        className="w-full bg-slate-950 border border-slate-700 rounded-md p-2 text-[10px] font-mono"
-      />
-
-      <div className="flex flex-col gap-1.5 mt-1.5">
-        <button
-          onClick={() => importSignedPsbt(val)}
-          disabled={!val.trim()}
-          className="w-full border border-slate-700 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-100 font-medium text-xs rounded-md py-1.5"
-        >
-          Finalize & Load Signed PSBT
-        </button>
-
-        <input
-          ref={fileRef}
-          type="file"
-          accept=".psbt,.txt,.base64"
-          className="hidden"
-          onChange={(e) =>
-            e.target.files?.[0] && handlePsbtFile(e.target.files[0])
+      <input
+        ref={fileRef}
+        type="file"
+        accept=".psbt,.txn,.tx,.hex,.txt,.base64,.bin"
+        className="hidden"
+        onChange={async (e) => {
+          const file = e.target.files?.[0];
+          e.target.value = "";
+          if (file) {
+            await importSigned(new Uint8Array(await file.arrayBuffer()));
           }
-        />
-        <button
-          onClick={() => fileRef.current?.click()}
-          className="w-full border border-slate-700 bg-slate-950 hover:bg-slate-800 text-slate-200 font-medium text-xs rounded-md py-1.5 flex items-center justify-center gap-1"
-        >
-          load signed PSBT (.psbt)
-        </button>
-
-        <button
-          onClick={() => useApp.getState().openQrModal("import")}
-          className="w-full border border-slate-700 bg-slate-950 hover:bg-slate-800 text-slate-200 font-medium text-xs rounded-md py-1.5 flex items-center justify-center gap-1"
-        >
-          <QrCode size={12} /> Scan signed PSBT QR
-        </button>
-        <button
-          onClick={() => useApp.getState().openQrModal("import-raw")}
-          className="w-full border border-slate-700 bg-slate-950 hover:bg-slate-800 text-slate-200 font-medium text-xs rounded-md py-1.5 flex items-center justify-center gap-1"
-        >
-          <QrCode size={12} /> Scan signed tx QR
-        </button>
-      </div>
+        }}
+      />
+      <button onClick={() => fileRef.current?.click()} className={button}>
+        Open file
+      </button>
+      <button
+        onClick={() => useApp.getState().openQrModal("import")}
+        className={button}
+      >
+        <QrCode size={12} /> Scan QR
+      </button>
+      {buildError && (
+        <div className="text-[10px] text-red-300">{buildError}</div>
+      )}
     </div>
   );
 }
@@ -183,7 +125,7 @@ export function ReviewPane() {
 
   const psbtBase64 = s.draft?.psbtBase64 ?? live.psbtBase64;
   const unsignedHex = s.draft?.unsignedHex ?? live.unsignedHex;
-  const selfCheck = s.draft?.selfCheck ?? live.selfCheck;
+  const selfCheck = s.draft ? s.draft.selfCheck : live.selfCheck;
   const changeOutput = plan.outputs.find((o) => o.kind === "change");
   const changeCustom = !!s.changeOverride.trim();
 
@@ -447,7 +389,13 @@ export function ReviewPane() {
               </>
             )}
 
-            <ImportPsbtBox />
+            {s.draft?.rawHex && !s.draft.selfCheck && (
+              <div className="p-2 rounded border text-[10px] bg-amber-950/30 border-amber-800/50 text-amber-300">
+                Not verified against a plan
+              </div>
+            )}
+
+            <ImportSignedBox />
 
             {s.draft?.dryRun && (
               <div
