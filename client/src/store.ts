@@ -1331,7 +1331,10 @@ export const useApp = create<AppState>((set, get) => ({
       const selected = s.utxos.filter((u) => u.selected);
       const plan = computePlan(planInputFromState(s));
       let selfCheck: SelfCheckResult | null = null;
-      if (selected.length && !plan.errors.length) {
+      if (selected.length && plan.errors.length) {
+        throw new Error("Fix the form before importing: " + plan.errors[0]);
+      }
+      if (selected.length) {
         selfCheck = selfCheckTx({
           rawHex,
           plan,

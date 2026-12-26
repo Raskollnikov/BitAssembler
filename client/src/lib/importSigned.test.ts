@@ -36,3 +36,72 @@ describe("importSigned without a plan", () => {
     expect(useApp.getState().draft).toBeNull();
   });
 });
+
+describe("importSigned against a plan", () => {
+  const tx = bitcoin.Transaction.fromHex(hex);
+  const addr = (script: Buffer | Uint8Array) =>
+    bitcoin.address.fromOutputScript(Buffer.from(script), bitcoin.networks.testnet);
+  // the real tx: 10000 to a, change back to the input address b
+  const [a, b] = tx.outs.map((o) => addr(o.script));
+
+  const fill = (over: {
+    to?: [string, string][];
+    rbf?: boolean;
+    vout?: number;
+  } = {}) => {
+    const script = Buffer.from(tx.outs[1].script).toString("hex");
+    useApp.setState({
+      network: "signet",
+      satPerVb: 2,
+      rbf: over.rbf ?? true,
+      utxos: [
+        {
+          txid: Buffer.from(tx.ins[0].hash).reverse().toString("hex"),
+          vout: over.vout ?? tx.ins[0].index,
+          valueSats: 18000,
+          scriptPubKeyHex: script,
+          address: addr(tx.outs[1].script),
+          selected: true,
+        } as never,
+      ],
+      recipients: (over.to ?? [[a, "10000"]]).map(
+        ([address, amount], i) => ({
+          id: `r${i}`,
+          address,
+          amount,
+          unit: "SATS" as const,
+        }),
+      ),
+    });
+  };
+  const run = () => useApp.getState().importSigned(hex);
+
+  it("verifies a matching tx", async () => {
+    fill();
+    expect(await run()).toEqual({ ok: true });
+    expect(useApp.getState().draft?.selfCheck?.ok).toBe(true);
+  });
+
+  it.each([
+    ["swapped recipient", { to: [[b, "10000"]] }, "script mismatch"],
+    ["changed amount", { to: [[a, "9000"]] }, "value"],
+    ["extra output in the tx", { to: [[a, "MAX"]] }, "Output count 2"],
+    ["wrong input", { vout: 1 }, "not in selected UTXOs"],
+    ["altered sequence", { rbf: false }, "sequence"],
+    ["broken form", { to: [["", "10000"]] }, "Fix the form"],
+  ])("blocks: %s", async (_, over, reason) => {
+    fill(over as Parameters<typeof fill>[0]);
+    const res = await run();
+    expect(res.ok).toBe(false);
+    expect(res.error).toContain(reason);
+    expect(useApp.getState().draft).toBeNull();
+  });
+
+  it("blocks a partially signed PSBT", async () => {
+    const psbt = new bitcoin.Psbt();
+    psbt.addInput({ hash: tx.ins[0].hash, index: tx.ins[0].index });
+    psbt.addOutput({ script: tx.outs[0].script, value: tx.outs[0].value });
+    const res = await useApp.getState().importSigned(psbt.toBase64());
+    expect(res.error).toContain("not fully signed");
+  });
+});
